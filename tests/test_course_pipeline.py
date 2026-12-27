@@ -104,3 +104,14 @@ class CourseJourney(unittest.TestCase):
         self.invoke("run", self.source, "--workspace", "AI", expected=1)
         self.assertEqual(self.calls, ["course_analysis", "course_outline"])
         self.assertFalse(list(self.vault.iterdir()))
+
+    def test_integration_uses_saved_catalog_when_lecture_is_unavailable(self):
+        self.run_course()
+        study = self.vault / "Courses/AI/Graphs.md"
+        original = study.read_bytes()
+        self.source.rename(self.root / "archived.txt")
+        self.calls.clear()
+        self.invoke("integrate", "AI", "--set", "approval=automatic")
+        self.assertNotIn("course_analysis", self.calls)
+        self.assertIn("A graph contains", (self.vault / "Knowledge/Graphs.md").read_text())
+        self.assertEqual(study.read_bytes(), original)
