@@ -1,5 +1,8 @@
 # Scriptorium
 
+[Course workspaces](docs/COURSES.md) support full and incremental imports, reviewed outlines and later integration into a knowledge vault.
+
+
 > [!WARNING]
 > This repository is still unstable, though your notes are safe. Take precautions and please report bugs.
 
