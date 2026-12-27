@@ -2662,6 +2662,26 @@ class TuiApp:
         modal = self.modal
         if modal is None:
             return
+        if modal.kind == "course_outline":
+            if modal.editor is not None:
+                if key == "\x1b":
+                    modal.editor = None
+                elif key in ("\n", "\r", curses.KEY_ENTER):
+                    if modal.editor.text.strip() and modal.editor.text.strip() != "y":
+                        self._answer_modal(modal.editor.text.strip())
+                else:
+                    modal.editor.handle_key(key)
+            elif key == "y":
+                self._answer_modal("y")
+            elif key in ("q", "\x1b"):
+                self._answer_modal("")
+            elif key == "e":
+                modal.editor = self._new_editor("", mode=MODE_INSERT)
+            elif self._is_down_key(key):
+                modal.scroll += 1
+            elif self._is_up_key(key):
+                modal.scroll = max(0, modal.scroll - 1)
+            return
         if modal.kind == "commands":
             self._handle_commands_key(modal, key)
             return
@@ -3487,6 +3507,35 @@ class TuiApp:
     def _draw_modal(self, rows: int, cols: int) -> None:
         modal = self.modal
         if modal is None:
+            return
+        if modal.kind == "course_outline":
+            y, x, h, w = self._floating_rect(rows, cols, max(20, cols - 6), max(6, rows - 4))
+            self._fill_rect(y, x, h, w)
+            lines = [
+                (piece, STYLE_TITLE)
+                for line in modal.payload["preview"].splitlines()
+                for piece in _wrap(line, max(1, w - 4))
+            ]
+            modal.scroll = min(modal.scroll, max(0, len(lines) - h + 3))
+            self._draw_box(
+                y,
+                x,
+                h,
+                w,
+                "Course outline",
+                "y approve · e revise · q pause",
+                True,
+                lines,
+                modal.scroll,
+                -1,
+            )
+            if modal.editor is not None:
+                self._addstr(
+                    y + h - 2,
+                    x + 1,
+                    ("Edit: " + modal.editor.text)[-max(1, w - 2) :].ljust(w - 2),
+                    self._attr(STYLE_TITLE),
+                )
             return
         if modal.kind == "commands":
             self._draw_commands_modal(modal, rows, cols)

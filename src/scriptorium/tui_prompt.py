@@ -47,6 +47,9 @@ class TuiConsoleUI(ConsoleUI):
     def choose_target(self, options: list[Any]) -> Any:
         return self._ask_request("target", {"options": list(options)})
 
+    def course_outline(self, preview: str) -> str:
+        return str(self._ask_request("course_outline", {"preview": preview}) or "")
+
     def review_revision(self, path: str, preview: str) -> bool:
         note = PlannedNote(path=path, title=path, action="merge", anchor="Whole note")
         return (

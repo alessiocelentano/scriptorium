@@ -192,6 +192,15 @@ class ConsoleUI:
 
     # -- merge review -------------------------------------------------------- #
 
+    def course_outline(self, preview: str) -> str:
+        if not self.interactive or self.yes:
+            return ""
+        self.print(preview)
+        answer = self._ask(
+            "Approve course outline [y], enter revision instructions or pause [q]: "
+        ).strip()
+        return "" if answer == "q" else answer
+
     def review_revision(self, path: str, preview: str) -> bool:
         """Whole-note revisions always need an explicit answer, even with --accept-merges."""
         if self.yes or not self.interactive:
