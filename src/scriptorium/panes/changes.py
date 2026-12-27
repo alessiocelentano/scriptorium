@@ -2,8 +2,7 @@
 
 One box, one file.  The pane lists the files the apply stage created, merged or
 touched in the MOC, expands a file into its unified diff, and hosts the merge
-review: a merge that needs a decision is answered inside this box, never in a
-floating window.
+review in a floating window.
 """
 
 from __future__ import annotations
@@ -109,14 +108,8 @@ class ChangesPane(ScrollablePane):
 
     # -- drawing -------------------------------------------------------------- #
 
-    def draw(self, host: PaneHost, rect: PaneRect) -> None:
-        if host.merge_review is not None:
-            self.draw_merge_review(host, rect)
-            return
-        super().draw(host, rect)
-
     def draw_merge_review(self, host: PaneHost, rect: PaneRect) -> None:
-        """Render a pending merge review inside this box."""
+        """Render a pending merge review in the floating review window."""
         review = host.merge_review
         if review is None or rect.h < 3 or rect.w < 4:
             return
@@ -129,7 +122,11 @@ class ChangesPane(ScrollablePane):
             if host.vim_movements
             else "y apply · n skip · m manual · a all · q quit · ↑/↓ scroll"
         )
-        painter.draw_box(y, x, h, w, "Review a merge", footer, True, [], 0, 0, active=True)
+        title = "Review a merge"
+        if review.payload.get("revision"):
+            title = "Review whole note"
+            footer = "y apply · n skip · ↑/↓ scroll"
+        painter.draw_box(y, x, h, w, title, footer, True, [], 0, 0, active=True)
         path = getattr(note, "path", "")
         anchor = getattr(note, "anchor", None) or "(end of note)"
         inner_w = max(1, w - 4)
@@ -169,6 +166,8 @@ class ChangesPane(ScrollablePane):
         """Answer the pending merge, or scroll its preview."""
         if key == "\x1b":
             host.answer_merge("skip")
+            return True
+        if review.payload.get("revision") and key in ("m", "a", "M", "A"):
             return True
         if isinstance(key, str) and key.lower() in MERGE_ANSWERS:
             host.answer_merge(MERGE_ANSWERS[key.lower()])

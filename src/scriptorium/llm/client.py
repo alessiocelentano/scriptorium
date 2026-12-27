@@ -1,4 +1,4 @@
-"""DeepSeek chat-completions client with JSON mode and retries."""
+"""OpenAI-compatible chat-completions client with JSON mode and retries."""
 
 from __future__ import annotations
 
@@ -11,9 +11,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ..config import Config, llm_api_key
+from ..config import ANTHROPIC_URL, OPENAI_URL, Config, llm_api_key
 from ..errors import LLMError
 from ..log import Logger
+from . import agents
 
 # 1x1 transparent PNG, enough to prove the provider accepts image content.
 PROBE_PNG_BASE64 = (
@@ -42,6 +43,10 @@ class Usage:
         bucket["calls"] += 1
 
 
+class TruncatedOutput(LLMError):
+    """The provider exhausted its output budget."""
+
+
 class DeepSeekClient:
     def __init__(
         self,
@@ -68,6 +73,12 @@ class DeepSeekClient:
         temperature: float = 0.2,
         max_tokens: int = 8192,
     ) -> dict[str, Any]:
+        if self.config.llm_backend != "api":
+            content = agents.complete(self.config, system, user)
+            self.usage.add(0, 0, phase)
+            return parse_json_object(content)
+        if phase == "compose":
+            max_tokens = self.config.compose_max_tokens
         payload = {
             "model": self.config.llm_model,
             "messages": [
@@ -82,7 +93,21 @@ class DeepSeekClient:
             payload["response_format"] = {"type": "json_object"}
         started = time.monotonic()
         response = self._post(payload, phase=phase)
-        content = self._content(response)
+        try:
+            content = self._content(response)
+        except TruncatedOutput:
+            if phase != "compose":
+                raise
+            usage = response.get("usage") or {}
+            self.usage.add(
+                int(usage.get("prompt_tokens") or 0),
+                int(usage.get("completion_tokens") or 0),
+                phase,
+            )
+            payload["max_tokens"] = max_tokens * 2
+            self.logger.warn(f"compose truncated. Retrying once with {max_tokens * 2} tokens")
+            response = self._post(payload, phase=phase)
+            content = self._content(response)
         usage = response.get("usage") or {}
         self.usage.add(
             int(usage.get("prompt_tokens") or 0),
@@ -111,6 +136,8 @@ class DeepSeekClient:
         max_tokens: int = 2048,
     ) -> str:
         """Return the plain-text answer for one image; JSON mode is off."""
+        if self.config.llm_backend != "api":
+            raise LLMError("CLI agents require local OCR for scanned pages")
         try:
             data = base64.b64encode(image.read_bytes()).decode("ascii")
         except OSError as exc:
@@ -163,6 +190,8 @@ class DeepSeekClient:
         answer under ``$SCRIPTORIUM_ARTIFACTS_DIR/cache``.  ``None`` means the probe could
         not decide, which callers turn into a warning instead of an error.
         """
+        if self.config.llm_backend != "api":
+            return False
         mode = self.config.image_input
         if mode == "enabled":
             return True
@@ -237,7 +266,7 @@ class DeepSeekClient:
             headers["Authorization"] = f"Bearer {self.api_key}"
         request = urllib.request.Request(
             url,
-            data=json.dumps(payload).encode("utf-8"),
+            data=self._encode(payload),
             headers=headers,
             method="POST",
         )
@@ -260,9 +289,20 @@ class DeepSeekClient:
 
     # -- internals ----------------------------------------------------------- #
 
+    def _encode(self, payload: dict[str, Any]) -> bytes:
+        body = payload.copy()
+        base = self.config.llm_base_url
+        if base in (OPENAI_URL, ANTHROPIC_URL):
+            body.pop("temperature", None)
+        if base == OPENAI_URL:
+            body["max_completion_tokens"] = body.pop("max_tokens")
+        elif base == ANTHROPIC_URL:
+            body.pop("response_format", None)
+        return json.dumps(body).encode("utf-8")
+
     def _post(self, payload: dict[str, Any], *, phase: str) -> dict[str, Any]:
         url = f"{self.config.llm_base_url}/chat/completions"
-        data = json.dumps(payload).encode("utf-8")
+        data = self._encode(payload)
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json",
@@ -303,9 +343,11 @@ class DeepSeekClient:
     def _content(response: dict[str, Any]) -> str:
         try:
             choices = response["choices"]
+            if choices[0].get("finish_reason") == "length":
+                raise TruncatedOutput("model output truncated at the token limit")
             message = choices[0]["message"]
             content = message.get("content")
-        except (KeyError, IndexError, TypeError) as exc:
+        except (AttributeError, KeyError, IndexError, TypeError) as exc:
             raise LLMError("unexpected API response shape") from exc
         if not isinstance(content, str) or not content.strip():
             raise LLMError("the API returned an empty message")
@@ -326,7 +368,10 @@ def parse_json_object(text: str) -> dict[str, Any]:
     try:
         value = json.loads(text)
     except json.JSONDecodeError:
-        value = json.loads(_balanced_object(text))
+        try:
+            value = json.loads(_balanced_object(text))
+        except json.JSONDecodeError as exc:
+            raise LLMError(f"invalid JSON at character {exc.pos}") from exc
 
     if not isinstance(value, dict):
         raise LLMError("expected a JSON object")

@@ -11,7 +11,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from .apply import ApplyResult, apply_plan
+from .apply import ApplyResult, apply_plan, apply_revision
 from .asr import ApiTranscriber, AsrSettings, LocalTranscriber, build_bias_prompt
 from .audio import to_mp3
 from .config import LANGUAGE_ASK, SCANNED_PDF_VISION, Config, asr_api_key
@@ -35,6 +35,7 @@ from .planning import (
     build_outline,
     compose_notes,
     extract_sources,
+    propose_revision,
     units_for_sources,
 )
 from .sandbox import SandboxVault
@@ -63,6 +64,7 @@ class RunOptions:
     no_moc: bool | None = None
     keep_audio: bool | None = None
     keep_srt: bool | None = None
+    compare_writing: bool | None = None
 
 
 class Pipeline:
@@ -88,7 +90,7 @@ class Pipeline:
     # -- entry points -------------------------------------------------------- #
 
     def run(self, sources: Sequence[Path], options: RunOptions) -> JobState:
-        resolved = [Path(source).expanduser() for source in sources]
+        resolved = [Path(source).expanduser().absolute() for source in sources]
         if not resolved:
             raise ConfigurationError("at least one source path is required")
         missing = [source for source in resolved if not source.is_file()]
@@ -108,6 +110,10 @@ class Pipeline:
         missing = [Path(source) for source in state.sources if not Path(source).is_file()]
         if missing:
             raise ConfigurationError(f"source not found: {missing[0]}")
+        if state.options.get("dry_run"):
+            # A preview report and cleanup describe only the simulated writes.
+            state.set_status(Stage.REPORT, "pending")
+            state.set_status(Stage.CLEANUP, "pending")
         for key, value in asdict(options).items():
             if key == "course" or value is None:
                 continue
@@ -124,7 +130,7 @@ class Pipeline:
         self.logger.attach(logfile)
         self._cache = {}
         self._install_state(state)
-        self._job_language = str(state.options.get("language") or self.config.language)
+        self._job_language = str(state.options.get("language", self.config.language))
         self.warnings = WarningCollector(disabled=self.config.disabled_warnings)
         self.warnings.extend(RunWarning.from_dict(item) for item in state.warnings)
         self.vault = Vault(self.config.notes_root)
@@ -138,6 +144,7 @@ class Pipeline:
             job_id=state.job_id,
             course=state.course,
             sources=list(state.sources),
+            completed=[s.value for s in GLOBAL_STAGES if state.status(s) == "done"],
         )
 
         with self.store.lock(state.job_id):
@@ -165,6 +172,14 @@ class Pipeline:
 
     def _execute_stages(self, state: JobState) -> None:
         """Run every stage the state has not finished yet."""
+        # A new course index created in the preview disappeared with the sandbox.
+        if state.moc and state.options.get("preview_moc") == state.moc:
+            if not self.vault.exists(state.moc):
+                title = Path(state.moc).stem
+                self.vault.write_new(state.moc, f"# {title}\n\n## Table of Contents\n")
+                self.vault.refresh()
+            if self.sandbox is None:
+                state.options.pop("preview_moc")
         for stage in GLOBAL_STAGES:
             if state.status(stage) == "done":
                 self.logger.debug(f"skipping completed stage: {stage.value}")
@@ -179,6 +194,7 @@ class Pipeline:
                 topic=group.topic,
                 index=index,
                 total=len(state.groups),
+                completed=[s.value for s in GROUP_STAGES if group.status(s) == "done"],
             )
             for stage in GROUP_STAGES:
                 if group.status(stage) == "done":
@@ -193,6 +209,14 @@ class Pipeline:
                     group.set_status(stage, "skipped")
                     self.store.save(state)
 
+        if (
+            self.sandbox is None
+            and self.config.tidy_notes == "review"
+            and self.ui.interactive
+            and not self.ui.yes
+            and state.status(Stage.TIDY) != "done"
+        ):
+            self._run_one(state, Stage.TIDY)
         for stage in (Stage.CLEANUP, Stage.REPORT):
             if state.status(stage) == "done":
                 continue
@@ -265,7 +289,10 @@ class Pipeline:
             error=str(exc),
             group=group.id if group is not None else None,
         )
-        self._write_report(state, failure=exc)
+        try:
+            self._write_report(state, failure=exc)
+        except Exception as report_error:
+            self.logger.error(f"could not write failure report: {report_error}")
 
     def _run_stage(self, stage: Stage, state: JobState, group: GroupState | None = None) -> None:
         if stage is Stage.SOURCES:
@@ -288,6 +315,8 @@ class Pipeline:
             self._apply(state, self._group_or_error(group))
         elif stage is Stage.FLASHCARDS:
             self._flashcards(state, self._group_or_error(group))
+        elif stage is Stage.TIDY:
+            self._tidy(state)
         elif stage is Stage.CLEANUP:
             self._cleanup(state)
         elif stage is Stage.REPORT:
@@ -466,11 +495,7 @@ class Pipeline:
                     raise ConfigurationError("no MOC selected")
             state.moc = moc
 
-        if self.config.language == LANGUAGE_ASK and not state.options.get("language"):
-            answer = self.ui.ask_language("en")
-            state.options["language"] = "" if answer in {"detect", "auto"} else answer
-            self._job_language = str(state.options["language"])
-            self.store.save(state)
+        self._choose_language(state)
 
         self.logger.info(f"course: {state.course}")
         self.logger.info(f"MOC: {moc}")
@@ -478,17 +503,23 @@ class Pipeline:
         self.store.save(state)
         self._emit("moc_selected", moc=moc)
 
+    def _choose_language(self, state: JobState) -> None:
+        if self.config.language == LANGUAGE_ASK and "language" not in state.options:
+            answer = self.ui.ask_language("en")
+            state.options["language"] = "" if answer in {"detect", "auto"} else answer
+            self._job_language = str(state.options["language"])
+            self.store.save(state)
+
     def _moc_query(self, state: JobState) -> str:
         """Course name, source names and readable document text, for MOC matching.
 
-        The MOC is chosen before transcription, so video content only contributes
-        its file name; documents are already readable at this point.
+        Include a bounded excerpt from each document and transcript.
         """
         parts = [state.course]
         for source in self._source_files(state):
             parts.append(source.path.stem)
         for text in self._text_sources(state):
-            if text.kind == "document" and text.text.strip():
+            if text.text.strip():
                 parts.append(text.text[:4000])
         return "\n".join(parts)
 
@@ -518,6 +549,8 @@ class Pipeline:
             return relative
         self.vault.write_new(relative, f"# {title}\n\n## Table of Contents\n")
         self.vault.refresh()
+        if self.sandbox is not None:
+            state.options["preview_moc"] = relative
         self.logger.success(f"created MOC {relative}")
         return relative
 
@@ -572,6 +605,7 @@ class Pipeline:
             pending.append(source)
 
         if pending:
+            self._choose_language(state)
             self._transcribe_pending(state, pending, transcripts)
 
         combined = "\n\n".join(
@@ -581,6 +615,12 @@ class Pipeline:
         )
         self._write_text(self.store.artifact(state.job_id, "02.transcript.txt"), combined + "\n")
         state.artifacts["transcript"] = "02.transcript.txt"
+        for source in media:
+            if source.id in transcripts:
+                self._write_text(
+                    self.store.artifact(state.job_id, f"sources/{source.id}/transcript.srt"),
+                    transcripts[source.id].to_srt(),
+                )
         if len(media) == 1 and media[0].id in transcripts:
             transcript = transcripts[media[0].id]
             self._write_json(
@@ -670,6 +710,7 @@ class Pipeline:
             self._client(),
             self.logger,
             course=state.course,
+            extras=self.config.extras_granularity,
         )
         self._cache["extract"] = extract
         self._write_json(
@@ -751,7 +792,7 @@ class Pipeline:
     def _compose(self, state: JobState, group: GroupState) -> None:
         outline = self._outline_for(state, group)
         if outline.notes:
-            plan = compose_notes(
+            inputs = (
                 outline,
                 self._require("extract"),
                 self._context_for(state, group),
@@ -760,6 +801,14 @@ class Pipeline:
                 self.vault,
                 self.config,
             )
+            plan = compose_notes(*inputs)
+            if self._flag(state, "compare_writing") and self.sandbox is not None:
+                candidate = compose_notes(*inputs, writing_guide=True)
+                location = self.store.artifact(state.job_id, f"writing/{group.id}")
+                for label, variant in (("baseline", plan), ("candidate", candidate)):
+                    self._write_json(location / f"{label}.json", variant.model_dump_json(indent=2))
+                self._write_json(location / "units.json", inputs[1].model_dump_json(indent=2))
+                self.logger.info(f"Writing comparison saved in {location}")
         else:
             plan = Plan(
                 course=state.course,
@@ -934,6 +983,51 @@ class Pipeline:
     def _report(self, state: JobState) -> None:
         self._write_report(state)
 
+    def _tidy(self, state: JobState) -> None:
+        applied = self._load_apply()
+        for path in dict.fromkeys(applied.applied_paths):
+            if path in state.tidy_reviewed:
+                continue
+            original = self.vault.read(path)
+            if "<<<<<<<" in original or ">>>>>>>" in original:
+                self._warn(
+                    RunWarning(
+                        code=WarningCode.UNRESOLVED_CONFLICT_MARKERS,
+                        message=f"Skipped revision of {path} because it contains conflict markers.",
+                        source=path,
+                    )
+                )
+                continue
+            try:
+                revision = propose_revision(self._client(), original)
+                record = apply_revision(self.vault, self.ui, path, original, revision)
+            except LLMError as exc:
+                self._warn(
+                    RunWarning(
+                        code=WarningCode.WRITE_REFUSED,
+                        message=f"Skipped revision of {path}: {exc}",
+                        source=path,
+                    )
+                )
+                continue
+            if record:
+                applied.merged.append(record)
+                self._write_json(
+                    self.store.artifact(state.job_id, "apply.json"),
+                    json.dumps(_apply_dict(applied), indent=2),
+                )
+                self._emit(
+                    "file_changed",
+                    path=path,
+                    action="tidy",
+                    diff=record.diff,
+                    added_lines=record.added_lines,
+                    removed_lines=record.removed_lines,
+                )
+            state.tidy_reviewed.append(path)
+            self.store.save(state)
+        self._cache["apply_all"] = applied
+
     def _cleanup(self, state: JobState) -> None:
         job_dir = self.store.job_dir(state.job_id)
         for pattern in (
@@ -948,6 +1042,21 @@ class Pipeline:
                     path.unlink()
                     self.logger.debug(f"removed intermediate artifact: {path.name}")
 
+        if self._flag(state, "keep_srt") and self.sandbox is None:
+            for source in self._source_files(state):
+                if source.kind != "media" or source.path.resolve().is_relative_to(
+                    self.config.notes_root.resolve()
+                ):
+                    continue
+                timed = job_dir / "sources" / source.id / "transcript.srt"
+                if not timed.exists():
+                    continue
+                target = source.path.with_suffix(".srt")
+                try:
+                    with target.open("xb") as stream:
+                        stream.write(timed.read_bytes())
+                except OSError as exc:
+                    self.logger.warn(f"Kept subtitles in the job directory: {exc}")
         if not self._flag(state, "keep_srt"):
             for path in (job_dir / "sources").rglob("*.srt"):
                 path.unlink(missing_ok=True)
@@ -959,16 +1068,21 @@ class Pipeline:
         else:
             self.logger.info("kept audio artifacts as requested")
 
+        if self.sandbox is None:
+            self._cleanup_figures(job_dir)
+
+        for key in ("audio", "srt"):
+            if not self._flag(state, f"keep_{key}"):
+                state.artifacts.pop(key, None)
+        self.store.save(state)
+
+    def _cleanup_figures(self, job_dir: Path) -> None:
         for directory in (job_dir / "sources").glob("pdf-*"):
             if directory.is_dir():
                 try:
                     shutil.rmtree(directory, ignore_errors=True)
                 except OSError as exc:
                     self.logger.debug(f"could not remove {directory}: {exc}")
-
-        for key in ("audio", "srt"):
-            state.artifacts.pop(key, None)
-        self.store.save(state)
 
     # -- helpers ------------------------------------------------------------- #
 
@@ -1074,7 +1188,20 @@ class Pipeline:
         ]
         if not images:
             return
-        published = publish_images(images, self._vault_write_root())
+        root = self._vault_write_root()
+        external = not self.config.attachments_root.is_relative_to(self.config.notes_root.resolve())
+        if external and self.sandbox is None:
+            root = self.config.attachments_root
+        published = publish_images(images, root)
+        for image in images:
+            if image.vault_path not in published:
+                self._warn(
+                    RunWarning(
+                        code=WarningCode.IMAGE_EXTRACTION_FAILED,
+                        message=f"Could not publish {image.name}. Check source and destination.",
+                        source=image.name,
+                    )
+                )
         self.logger.info(f"published {len(published)} figure(s) into the vault")
         self._emit("images_published", count=len(published))
 
@@ -1120,6 +1247,7 @@ class Pipeline:
             api_base_url=self.config.asr_api_base_url,
             api_protocol=self.config.asr_api_protocol,
             api_timeout=self.config.asr_api_timeout,
+            api_rpm=self.config.asr_api_rpm,
             api_key=(asr_api_key(self.config.asr_api_key) if remote else ""),
         )
         if remote:
@@ -1216,7 +1344,7 @@ class Pipeline:
         return [CardWriteResult(**item) for item in payload]
 
     def _bias_prompt(self, state: JobState) -> str:
-        moc_text = self.vault.read(state.moc) if state.moc else ""
+        moc_text = self.vault.read(state.moc) if state.moc and self.vault.exists(state.moc) else ""
         glossary = load_glossary(self.vault, state.course)
         return build_bias_prompt(state.course, moc_text, glossary)
 
@@ -1241,10 +1369,14 @@ class Pipeline:
         plans = self._cache.get("plans") or {}
         notes: list[Any] = []
         todos: list[TodoItem] = []
+        stats = {}
         for group in state.groups:
             plan = plans.get(group.id)
+            if plan is None and group.status(Stage.COMPOSE) == "done":
+                plan = self._plan_for(state, group)
             if plan is None:
                 continue
+            stats = dict(plan.stats)
             notes.extend(plan.notes)
             todos.extend(plan.todos)
         try:
@@ -1252,6 +1384,7 @@ class Pipeline:
         except (StageError, OSError, ValueError):
             asides = []
         merged = Plan(
+            stats=stats,
             course=state.course,
             moc_path=state.moc,
             notes=notes,
@@ -1265,11 +1398,7 @@ class Pipeline:
         )
 
     def _write_report(self, state: JobState, failure: Exception | None = None) -> None:
-        try:
-            markdown = self._report_markdown(state, failure)
-        except Exception as exc:  # never fail a job because reporting failed
-            self.logger.error(f"could not build report: {exc}")
-            return
+        markdown = self._report_markdown(state, failure)
         self._write_text(self.store.artifact(state.job_id, "report.md"), markdown)
         state.artifacts["report"] = "report.md"
         self.store.save(state)
@@ -1445,6 +1574,8 @@ class Pipeline:
         return "\n".join(lines)
 
     def _flag(self, state: JobState, name: str) -> bool:
+        if name == "keep_srt":
+            return bool(state.options.get(name, self.config.transcript_retention == "keep"))
         return bool(state.options.get(name, False))
 
     def _option(self, state: JobState, name: str) -> Any:
@@ -1489,6 +1620,7 @@ class Pipeline:
             "sources": list(state.sources),
             "video": state.video,
             "notes_root": str(self.config.notes_root),
+            "llm_backend": self.config.llm_backend,
             "llm_model": self.config.llm_model,
             "llm_base_url": self.config.llm_base_url,
             "asr_model": self.config.asr_model,

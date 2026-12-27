@@ -26,9 +26,12 @@ from pathlib import Path
 
 from .config import (
     _ASR_KEY_ENVS,
+    ANTHROPIC_URL,
     DEFAULT_LLM_BASE_URL,
     DEFAULT_LLM_MODEL,
+    OPENAI_URL,
     PROJECT_ROOT,
+    PROVIDER_KEYS,
     Config,
 )
 from .settings import (
@@ -46,6 +49,9 @@ from .settings import (
 LLM_DEEPSEEK = "deepseek"
 LLM_OLLAMA = "ollama"
 LLM_CUSTOM = "custom"
+LLM_OPENAI = "openai"
+LLM_CLAUDE = "anthropic"
+HOSTED = {LLM_OPENAI: OPENAI_URL, LLM_CLAUDE: ANTHROPIC_URL}
 
 OLLAMA_BASE_URL = "http://localhost:11434/v1"
 OLLAMA_MODEL = "llama3.1"
@@ -62,6 +68,10 @@ PAGE_REVIEW = "review"
 _PROVIDER_CHOICES = (
     Choice(LLM_DEEPSEEK, "DeepSeek (api.deepseek.com)"),
     Choice(LLM_OLLAMA, "Local (Ollama)"),
+    Choice(LLM_OPENAI, "OpenAI (GPT)"),
+    Choice(LLM_CLAUDE, "Anthropic (Claude)"),
+    Choice("claude", "Claude Code CLI"),
+    Choice("codex", "Codex CLI"),
     Choice(LLM_CUSTOM, "Other OpenAI-compatible"),
 )
 _ASR_MODE_CHOICES = (
@@ -196,7 +206,9 @@ def visible_fields(key: str, values: Mapping[str, object]) -> tuple[SettingField
     asr_mode = str(values.get("asr_mode") or ASR_LOCAL)
     visible: list[SettingField] = []
     for field in page.fields:
-        if field.key == "llm_base_url" and provider == LLM_DEEPSEEK:
+        if provider in ("codex", "claude") and field.key in ("llm_api_key", "llm_base_url"):
+            continue
+        if field.key == "llm_base_url" and provider in (LLM_DEEPSEEK, *HOSTED):
             # The DeepSeek endpoint is implied by the provider choice.
             continue
         if field.key == "llm_api_key" and provider == LLM_OLLAMA:
@@ -210,7 +222,12 @@ def visible_fields(key: str, values: Mapping[str, object]) -> tuple[SettingField
 
 
 def _provider_from_config(config: Config) -> str:
+    if config.llm_backend != "api":
+        return config.llm_backend
     base = config.llm_base_url.rstrip("/")
+    for provider, url in HOSTED.items():
+        if base == url:
+            return provider
     if base == DEFAULT_LLM_BASE_URL.rstrip("/"):
         return LLM_DEEPSEEK
     if base in {
@@ -270,9 +287,16 @@ def wizard_to_config(
     model = str(values.get("llm_model", "")).strip()
     base_url = str(values.get("llm_base_url", "")).strip()
     api_key = str(values.get("llm_api_key", "")).strip()
-    if provider == LLM_DEEPSEEK:
+    if provider in ("codex", "claude"):
+        base_url, api_key = DEFAULT_LLM_BASE_URL, ""
+        model = model or DEFAULT_LLM_MODEL
+    elif provider == LLM_DEEPSEEK:
         base_url = DEFAULT_LLM_BASE_URL
         model = model or DEFAULT_LLM_MODEL
+    elif provider in HOSTED:
+        base_url = HOSTED[provider]
+        if not model or model == DEFAULT_LLM_MODEL:
+            raise ValueError("Set a model id for the selected provider")
     elif provider == LLM_OLLAMA:
         base_url = base_url or OLLAMA_BASE_URL
         model = model or OLLAMA_MODEL
@@ -299,6 +323,7 @@ def wizard_to_config(
     file_values: dict[str, object] = {
         "notes_root": notes_root,
         "search_paths": search_paths,
+        "llm_backend": provider if provider in ("codex", "claude") else "api",
         "llm_base_url": base_url,
         "llm_model": model,
         "llm_api_key": api_key,
@@ -337,17 +362,15 @@ REVIEW_GLYPHS = {REVIEW_OK: "✓", REVIEW_WARN: "⚠", REVIEW_ERROR: "✗"}
 REVIEW_WARNING = "Some settings are missing or invalid. Scriptorium may not work properly"
 
 
-def _llm_key_source(values: Mapping[str, object]) -> str:
+def _llm_key_source(values: Mapping[str, object], base_url: str) -> str:
     """Where the LLM key comes from: ``file``, ``env`` or an empty string."""
     if os.environ.get("SCRIPTORIUM_LLM_API_KEY", "").strip():
         return "env"
     if str(values.get("llm_api_key", "")).strip():
         return "file"
-    provider = str(values.get("llm_provider") or LLM_DEEPSEEK)
-    names = ("LLM_API_KEY",) if provider == LLM_DEEPSEEK else ("LLM_API_KEY", "OPENAI_API_KEY")
-    for name in names:
-        if os.environ.get(name, "").strip():
-            return "env"
+    name = PROVIDER_KEYS.get(base_url, "LLM_API_KEY")
+    if os.environ.get(name, "").strip():
+        return "env"
     return ""
 
 
@@ -445,15 +468,17 @@ def review(values: Mapping[str, object]) -> list[ReviewRow]:
     rows.append(ReviewRow("Provider", _provider_label(provider)))
     model = str(values.get("llm_model", "")).strip()
     base_url = str(values.get("llm_base_url", "")).strip()
-    if model:
+    if provider in ("claude", "codex") and model in ("", DEFAULT_LLM_MODEL):
+        rows.append(ReviewRow("Model id", "CLI default"))
+    elif model:
         rows.append(ReviewRow("Model id", model))
-    elif provider == LLM_CUSTOM:
+    elif provider in (LLM_CUSTOM, *HOSTED):
         rows.append(
             ReviewRow(
                 "Model id",
                 "(not set)",
                 REVIEW_ERROR,
-                "A custom endpoint needs a model id",
+                "Set a model id for the selected provider",
             )
         )
     elif provider == LLM_OLLAMA:
@@ -474,7 +499,7 @@ def review(values: Mapping[str, object]) -> list[ReviewRow]:
                 "Empty: uses the DeepSeek default model",
             )
         )
-    if provider != LLM_DEEPSEEK:
+    if provider not in (LLM_DEEPSEEK, *HOSTED, "codex", "claude"):
         if base_url:
             rows.append(ReviewRow("Base URL", base_url))
         elif provider == LLM_OLLAMA:
@@ -495,13 +520,18 @@ def review(values: Mapping[str, object]) -> list[ReviewRow]:
                     "A custom endpoint needs a base URL",
                 )
             )
-    if provider != LLM_OLLAMA:
-        key_source = _llm_key_source(values)
+    if provider not in (LLM_OLLAMA, "codex", "claude"):
+        endpoint = (
+            DEFAULT_LLM_BASE_URL
+            if provider == LLM_DEEPSEEK
+            else HOSTED.get(provider, base_url.rstrip("/"))
+        )
+        key_source = _llm_key_source(values, endpoint)
         if key_source == "file":
             rows.append(ReviewRow("API key", "set"))
         elif key_source == "env":
             rows.append(ReviewRow("API key", "(from environment)"))
-        elif provider == LLM_CUSTOM:
+        elif provider == LLM_CUSTOM and endpoint not in (DEFAULT_LLM_BASE_URL, *PROVIDER_KEYS):
             rows.append(
                 ReviewRow(
                     "API key",
@@ -511,12 +541,17 @@ def review(values: Mapping[str, object]) -> list[ReviewRow]:
                 )
             )
         else:
+            name = (
+                "The selected endpoint"
+                if provider == LLM_CUSTOM
+                else _provider_label(provider).split(" (")[0]
+            )
             rows.append(
                 ReviewRow(
                     "API key",
                     "(not set)",
                     REVIEW_ERROR,
-                    "DeepSeek needs an API key",
+                    f"{name} needs an API key",
                 )
             )
 

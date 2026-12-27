@@ -52,12 +52,14 @@ class ConsoleUI:
     def __init__(
         self,
         *,
+        notify: bool = False,
         yes: bool = False,
         accept_merges: bool = False,
         interactive: bool | None = None,
         stdin: TextIO | None = None,
         stdout: TextIO | None = None,
     ):
+        self.notify = notify
         self.yes = yes
         self.accept_merges = accept_merges
         self._stdin = stdin or sys.stdin
@@ -190,6 +192,14 @@ class ConsoleUI:
 
     # -- merge review -------------------------------------------------------- #
 
+    def review_revision(self, path: str, preview: str) -> bool:
+        """Whole-note revisions always need an explicit answer, even with --accept-merges."""
+        if self.yes or not self.interactive:
+            return False
+        self.print(f"Review the complete revision of {path}")
+        self.print(preview)
+        return self._ask("Apply this revision? [y/N] ").strip().lower() in {"y", "yes"}
+
     def review_merge(self, note: PlannedNote, preview: str) -> str:
         """Return one of: apply, skip, manual, all, quit.
 
@@ -209,10 +219,8 @@ class ConsoleUI:
         self.print(f"Change: {note.action}")
         self.print("Proposed diff:")
         self.print("-" * 60)
-        for line in preview.strip().splitlines()[:40]:
+        for line in preview.splitlines():
             self.print(f"  {line}")
-        if len(preview.strip().splitlines()) > 40:
-            self.print("  [...]")
         self.print("-" * 60)
         while True:
             answer = (
@@ -237,7 +245,7 @@ class ConsoleUI:
     # -- internals ----------------------------------------------------------- #
 
     def _ask(self, prompt: str) -> str:
-        self._stdout.write(prompt)
+        self._stdout.write(("\a" if self.notify else "") + prompt)
         self._stdout.flush()
         line = self._stdin.readline()
         if not line:

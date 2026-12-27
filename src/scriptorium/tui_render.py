@@ -244,6 +244,7 @@ class Painter:
         selected_row: int,
         active: bool = False,
         scrollbar: bool = False,
+        borderless: bool = False,
     ) -> int:
         """Draw a bordered box and return the scroll offset actually used.
 
@@ -253,36 +254,40 @@ class Painter:
         ``scrollbar`` is True the right interior column is reserved for a
         pager thumb and the content is wrapped one column narrower.
         """
-        if h < 3 or w < 4:
-            return scroll
-        if active:
-            border_attr = self.colors.get(STYLE_ACTIVE_BORDER, curses.A_BOLD)
-        elif focused:
-            border_attr = self.attr(STYLE_FOCUS) | curses.A_BOLD
-        else:
-            border_attr = self.attr(STYLE_DIM)
-        # Focused and selected boxes use a double outline so their state reads
-        # even on terminals where the colour pair is barely distinguishable.
-        heavy = active or focused
-        top_left, top_right = ("╔", "╗") if heavy else ("┌", "┐")
-        bottom_left, bottom_right = ("╚", "╝") if heavy else ("└", "┘")
-        horizontal, vertical = ("═", "║") if heavy else ("─", "│")
-        self.addstr(y, x, top_left + horizontal * (w - 2) + top_right, border_attr)
-        self.addstr(y, x + 2, " " + clip(title, w - 6) + " ", border_attr | curses.A_BOLD)
-        for offset in range(1, h - 1):
-            self.addstr(y + offset, x, vertical, border_attr)
-            self.addstr(y + offset, x + w - 1, vertical, border_attr)
-        self.addstr(y + h - 1, x, bottom_left + horizontal * (w - 2) + bottom_right, border_attr)
-        if footer:
+        inset = int(not borderless)
+        if not borderless:
+            if h < 3 or w < 4:
+                return scroll
+            if active:
+                border_attr = self.colors.get(STYLE_ACTIVE_BORDER, curses.A_BOLD)
+            elif focused:
+                border_attr = self.attr(STYLE_FOCUS) | curses.A_BOLD
+            else:
+                border_attr = self.attr(STYLE_DIM)
+            # Focused and selected boxes use a double outline so their state reads
+            # even on terminals where the colour pair is barely distinguishable.
+            heavy = active or focused
+            top_left, top_right = ("╔", "╗") if heavy else ("┌", "┐")
+            bottom_left, bottom_right = ("╚", "╝") if heavy else ("└", "┘")
+            horizontal, vertical = ("═", "║") if heavy else ("─", "│")
+            self.addstr(y, x, top_left + horizontal * (w - 2) + top_right, border_attr)
+            self.addstr(y, x + 2, " " + clip(title, w - 6) + " ", border_attr | curses.A_BOLD)
+            for offset in range(1, h - 1):
+                self.addstr(y + offset, x, vertical, border_attr)
+                self.addstr(y + offset, x + w - 1, vertical, border_attr)
             self.addstr(
-                y + h - 1,
-                x + 2,
-                " " + clip(footer, w - 6) + " ",
-                border_attr | curses.A_DIM,
+                y + h - 1, x, bottom_left + horizontal * (w - 2) + bottom_right, border_attr
             )
+            if footer:
+                self.addstr(
+                    y + h - 1,
+                    x + 2,
+                    " " + clip(footer, w - 6) + " ",
+                    border_attr | curses.A_DIM,
+                )
 
-        inner_h = max(1, h - 2)
-        inner_w = max(1, w - 3) if scrollbar else max(1, w - 2)
+        inner_h = max(1, h - 2 * inset)
+        inner_w = max(1, w - 2 * inset - int(scrollbar))
         display: list[tuple[str, str, int]] = []
         for index, (text, style) in enumerate(rows):
             for piece in wrap(text, inner_w):
@@ -307,7 +312,9 @@ class Painter:
             text, style, _ = display[index]
             if active and style == STYLE_SELECTED:
                 style = STYLE_ACTIVE
-            self.addstr(y + 1 + offset, x + 1, text, self.attr(style))
+            self.addstr(y + inset + offset, x + inset, text, self.attr(style))
         if scrollbar:
-            self.draw_scrollbar(y + 1, x + w - 2, inner_h, scroll, inner_h, len(display))
+            self.draw_scrollbar(
+                y + inset, x + w - 1 - inset, inner_h, scroll, inner_h, len(display)
+            )
         return scroll

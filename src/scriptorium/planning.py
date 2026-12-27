@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from .config import Config
 from .context import ContextBundle
 from .errors import LLMError, PlanValidationError
-from .llm.client import DeepSeekClient
+from .llm.client import DeepSeekClient, TruncatedOutput
 from .log import Logger
 from .models import (
     Aside,
@@ -24,6 +24,7 @@ from .models import (
     Outline,
     Plan,
     PlannedNote,
+    Revision,
     SourceGroup,
     TodoItem,
     Transcript,
@@ -31,7 +32,7 @@ from .models import (
     heading_level_and_text,
 )
 from .pdf_images import ExtractedImage, images_for_pages, page_numbers
-from .prompting import load_prompt, render
+from .prompting import load_prompt, render, study_writing_guide
 from .sources import TextSource
 from .targeting import Chooser, NoteTarget, decide, merge_candidates, resolve_targets
 from .vault import Vault
@@ -135,6 +136,7 @@ def extract_sources(
     *,
     course: str,
     max_units_per_chunk: int = 25,
+    extras: str = "all",
 ) -> ExtractResult:
     """Extract knowledge units from every readable source, in input order."""
     usable = [source for source in sources if source.text.strip()]
@@ -170,6 +172,7 @@ def extract_sources(
                     "topics": ", ".join(topics) or "none yet",
                     "transcript": chunk,
                     "images": _images_block(offered) or "(none)",
+                    "extras": extras,
                     "max_units": max_units_per_chunk,
                 },
             )
@@ -184,7 +187,12 @@ def extract_sources(
             for aside in result.asides:
                 aside.source = f"{source.name} {aside.source}".strip()
             source_units.extend(result.units)
-            asides.extend(result.asides)
+            if extras == "essential":
+                asides.extend(
+                    a for a in result.asides if a.kind in {"exam", "logistics", "advice", "link"}
+                )
+            elif extras == "all":
+                asides.extend(result.asides)
             for topic in result.topics:
                 if topic and topic not in topics:
                     topics.append(topic)
@@ -517,6 +525,7 @@ def build_outline(
         {
             "course": context.course,
             "moc_path": context.moc_path,
+            "granularity": config.note_granularity if config else "balanced",
             "course_tags": ", ".join(context.tags) or "none inferred",
             "inventory": context.inventory_block() or "(empty vault)",
             "related": context.related_block() or "(none)",
@@ -534,9 +543,7 @@ def build_outline(
     except ValidationError as exc:
         raise LLMError(f"outline: invalid response shape: {exc.errors()[0]}") from exc
 
-    outline = normalize_outline(
-        outline, vault, context, logger, config=config, chooser=chooser
-    )
+    outline = normalize_outline(outline, vault, context, logger, config=config, chooser=chooser)
     outline.todos.extend(overflow_todos)
     logger.success(f"outline: {len(outline.notes)} notes, {len(outline.todos)} todos")
     return outline
@@ -667,16 +674,54 @@ def compose_notes(
     logger: Logger,
     vault: Vault,
     config: Config,
+    *,
+    writing_guide: bool = False,
 ) -> Plan:
     template = load_prompt("compose.md")
     system = (
         "You write Obsidian Markdown and spaced-repetition cards. "
         "You only return valid JSON matching the requested shape."
     )
+    if writing_guide:
+        system += "\n\n" + study_writing_guide()
     units_by_id = {unit.id: unit for unit in extract.units}
     allowed_titles = set(context.titles) | {note.title for note in outline.notes}
     todos: list[TodoItem] = list(outline.todos)
     planned: list[PlannedNote] = []
+
+    def compose_part(note: NoteOutline, existing: str, batch: list[Unit]) -> ComposedNote:
+        images = list(dict.fromkeys(name for unit in batch for name in unit.images))
+        prompt = render(
+            template,
+            {
+                "course": context.course,
+                "note_path": note.path,
+                "action": note.action,
+                "anchor": note.anchor or "(none)",
+                "tags": ", ".join(note.tags) or "(none)",
+                "allowed_links": ", ".join(sorted(allowed_titles)) or "(none)",
+                "existing": existing or "(empty)",
+                "images": "\n".join(f"- {name}" for name in images) or "(none)",
+                "units": units_block(batch, content_chars=0),
+            },
+        )
+        try:
+            payload = client.chat_json(system, prompt, phase="compose", temperature=0.35)
+        except TruncatedOutput:
+            # A merge needs one coherent replacement of the original section.
+            if len(batch) < 2 or note.action == "merge":
+                raise
+            mid = len(batch) // 2
+            first, second = (
+                compose_part(note, existing, batch[:mid]),
+                compose_part(note, existing, batch[mid:]),
+            )
+            return ComposedNote(
+                path=note.path,
+                body=first.body + "\n\n" + second.body,
+                flashcards=first.flashcards + second.flashcards,
+            )
+        return _validate_composed(payload, note.path)
 
     for index, note in enumerate(outline.notes, start=1):
         assigned = [units_by_id[unit_id] for unit_id in note.unit_ids if unit_id in units_by_id]
@@ -704,22 +749,9 @@ def compose_notes(
                 existing = vault.read(note.path)[-2200:]
 
         logger.step(f"compose: {index}/{len(outline.notes)} -> {note.path}")
-        prompt = render(
-            template,
-            {
-                "course": context.course,
-                "note_path": note.path,
-                "action": note.action,
-                "anchor": note.anchor or "(none)",
-                "tags": ", ".join(note.tags) or "(none)",
-                "allowed_links": ", ".join(sorted(allowed_titles)) or "(none)",
-                "existing": existing or "(empty)",
-                "images": "\n".join(f"- {name}" for name in assigned_images) or "(none)",
-                "units": units_block(assigned, content_chars=0),
-            },
-        )
+
         try:
-            payload = client.chat_json(system, prompt, phase="compose", temperature=0.35)
+            composed = compose_part(note, existing, assigned)
         except LLMError as exc:
             logger.warn(f"compose failed for {note.path}: {exc}")
             todos.append(
@@ -731,7 +763,6 @@ def compose_notes(
             )
             continue
 
-        composed = _validate_composed(payload, note.path)
         body = _clean_body(composed.body, note.title)
         if not body:
             todos.append(
@@ -861,3 +892,13 @@ def moc_headings(body: str) -> list[tuple[int, str]]:
         if level <= 3:
             result.append((level, text))
     return result
+
+
+def propose_revision(client: DeepSeekClient, original: str) -> Revision:
+    prompt = render(load_prompt("tidy.md"), {"note": original})
+    try:
+        return Revision.model_validate(
+            client.chat_json("Return a JSON object with the revised note.", prompt, phase="tidy")
+        )
+    except ValidationError as exc:
+        raise LLMError("invalid revision response") from exc

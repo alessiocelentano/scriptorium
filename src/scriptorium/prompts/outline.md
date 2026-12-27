@@ -26,7 +26,9 @@ Rules:
 - Do not create two notes for the same concept. Note titles must be unique.
 - For new notes, reuse the course flashcard tags listed above. Do not invent deck tags.
 - Anything uncertain, contradictory, or unverifiable belongs in "todos", not in a note.
-- A typical lecture produces 1 to 4 notes. Never exceed 8.
+- Note granularity: {{granularity}}. Balanced normally produces 1 to 4 notes.
+  Coarse combines related units in a single overview with separate sections.
+  Fine gives each coherent topic a separate note. Never exceed 8.
 
 JSON shape:
 {"notes": [{"action": "create", "path": "Note Title.md", "title": "Note Title", "anchor": null, "tags": ["cs/example"], "unit_ids": ["u1", "u2"], "confidence": 0.9}], "todos": [{"kind": "unclear", "text": "What needs checking", "note_path": null}]}

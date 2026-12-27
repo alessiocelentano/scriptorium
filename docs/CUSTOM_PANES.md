@@ -226,6 +226,16 @@ tui_layout = [
 `logs` stays hidden until Ctrl-L; while hidden `sources` fills the column, and
 when shown the two share it 50/50.
 
+## Borderless content and progress
+
+Set `borderless = True` on a `Pane` or `ScrollablePane` to use the full height and
+omit the frame, title and footer. The shared pager reserves one column for its
+scrollbar. A custom `draw` method controls its own frame. The built-in `stages`
+pane uses `header = True` to draw progress in the status row during a run.
+It reads `host.stage_status` and `host.group_position`. A merge owner receives a
+centered rectangle through `draw_merge_review(host, rect)` while normal pane
+drawing continues underneath.
+
 ## Capabilities
 
 Two class flags let the host treat a box specially without knowing its name:

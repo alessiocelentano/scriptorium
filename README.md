@@ -32,14 +32,15 @@ The next sections will describe in more detail and more formally (i.e., they are
 ## Pipeline stages
 
 1. **sources**: every document is converted to text (PDF, DOCX, plain text, etc.)
-2. **prepare**: resolve the course MOC and, when configured, the spoken language.
-3. **audio**: `ffmpeg` to mono 16 kHz MP3 per media source, duration verified.
-4. **transcribe**: a local transformers speech-to-text model, an OpenAI-compatible `/audio/transcriptions` endpoint, or a Hugging Face router/Inference Endpoint per media source.  A local model transcribes the sources one after the other; the API backend sends every source and every chunk of one long recording through a single request queue, paced by `asr_api_rpm`, and reassembles each source's transcript from its chunks once the answers are in.
+2. **audio** converts each recording to mono 16 kHz MP3 and verifies the duration.
+3. **transcribe** uses a local speech model or a remote API. Remote uploads share one queue paced by `asr_api_rpm`. A language prompt appears before transcription when requested.
+4. **prepare** ranks course indexes using all filenames and excerpts from documents and transcripts. An explicit MOC takes precedence.
 5. **extract**: each source is chunked and every chunk becomes typed knowledge units (definitions, examples, formulas, exercises, remarks), keeping provenance (file, timestamp or page/slide) on every unit. Off-topic details (exams, university logistics, links, curiosities) become `asides` instead: they are shown in the TUI Extras pane and are not written into notes.
 6. **group**: the model splits the sources into ordered topic groups, each group being the material that covers one macro-topic. Every source appears in exactly one group.
 7. **outline → compose → apply → flashcards**: run once per group, in the proposed order.  Because a group is applied before the next one is planned, later groups see the notes the earlier groups created: a slides-first run merges cleanly into a lecture that arrives later.
-8. **cleanup**: audio, SRT and per-group intermediates removed by default.
-9. **report**: `report.md` with groups, files touched, card counts, token usage, warnings, and TODOs.
+8. **tidy** optionally proposes an interactive revision of each written note.
+9. **cleanup** removes intermediate audio and planning files. Timed transcripts are kept by default.
+10. **report** `report.md` with groups, files touched, card counts, token usage, warnings, and TODOs.
 
 ## Features
 
@@ -110,6 +111,61 @@ scriptorium resume 20260101-120000-lecture --yes
 ```
 
 Run `scriptorium run --help` or `scriptorium resume --help` for the full flag list.
+
+### Model access
+
+Use `/wizard` to choose a provider. The same pipeline validates JSON responses from each provider.
+
+| Access | Configuration | Authentication |
+|---|---|---|
+| OpenAI GPT | `llm_backend = "api"` and `llm_base_url = "https://api.openai.com/v1"` | `OPENAI_API_KEY` |
+| Anthropic Claude | `llm_backend = "api"` and `llm_base_url = "https://api.anthropic.com/v1"` | `ANTHROPIC_API_KEY` |
+| Codex CLI | `llm_backend = "codex"` | Sign in with the installed `codex` CLI |
+| Claude Code | `llm_backend = "claude"` | Sign in with the installed `claude` CLI |
+
+Enter an API model ID in `llm_model` or pass `--model`. DeepSeek remains the API default.
+The explicit `SCRIPTORIUM_LLM_API_KEY` overrides every API endpoint. A file key is tied
+to its configured endpoint. The named provider keys above only apply to those exact URLs.
+The [OpenAI endpoint](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)
+and [Anthropic compatibility endpoint](https://platform.claude.com/docs/en/api/openai-sdk)
+use different request options. Claude receives the JSON instructions as text.
+
+CLI agents use their signed-in session and receive source excerpts and note context
+through standard input. They run in a temporary directory with restricted tools. Use
+`scanned_pdf = "ocr"` for scanned pages in CLI mode. CLI token totals are unavailable.
+A CLI sign-in and an API key are separate ways of accessing a provider.
+
+```bash
+scriptorium run notes.md --llm-backend codex --dry-run
+scriptorium run notes.md --llm-backend claude --dry-run
+scriptorium run notes.md --compare-writing
+```
+
+The last command always runs a preview. It composes twice per note with the same
+units and outline, which can incur additional usage. Each group's `writing/<group>/`
+folder contains `units.json`, `baseline.json` and `candidate.json`. Only the baseline
+can be applied with resume. The [experimental guide](src/scriptorium/skills/write-study-notes/SKILL.md)
+is inactive during ordinary imports.
+
+### Import and review settings
+
+- Use `/dry-run` to preview changes in the TUI and `/apply` to apply the loaded preview.
+  Ordinary merges still follow their review policy. `prompt_notification` defaults to
+  `bell`, which requests a terminal alert when a decision is needed. Set `off` for silence.
+- `note_granularity` guides the outline. Choose `balanced` (default), `coarse` for
+  overviews or `fine` for separate topics. `extras_granularity` keeps `all` asides by
+  default. Choose `essential` for actionable details or `off` to discard asides.
+- `compose_max_tokens` sets the initial API budget per note (8192 by default).
+  Truncation triggers one retry with twice that budget. If still truncated, a creation
+  or append can split its units into smaller batches. A merge stays in one piece.
+- `tidy_notes` defaults to `off`. With `review`, the provider receives each written
+  note in full after the last group. Each revision needs a separate yes on the diff,
+  even with `--accept-merges`. Previews, unattended jobs and `--yes` skip this pass.
+- `transcript_retention` defaults to `keep`. Each recording has an SRT in the job.
+  A completed import also writes a sibling SRT outside the vault when none exists.
+  `delete` removes only generated job copies. Override with `--keep-srt` or `--no-keep-srt`.
+- Relative `attachment_dir` values use the vault as their base. For external folders
+  the embed uses the filename. The note reader must be able to resolve that folder.
 
 ## Extending the interface
 

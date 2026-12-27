@@ -51,8 +51,7 @@ All contracts are pydantic models in `models.py`:
 - `Plan`: the persisted, reviewable artifact in `plan.json`.
 - `Flashcard`: one validated card.
 
-The LLM only ever produces the JSON shapes mirroring `ExtractResult`, `Outline`, and
-`ComposedNote`. `Plan` is assembled locally and validated before any write.
+The LLM produces JSON for `ExtractResult`, `Grouping`, `Outline`, `ComposedNote` and optional `Revision`. `Plan` is assembled locally and validated before any write.
 
 ## Phase design
 
@@ -96,8 +95,7 @@ its transcript even when a sibling fails: the stage then fails naming the lost s
 and the per-source artifacts let `resume` retry only those. `extract` still waits for
 the whole stage, so no text model call can see a partial transcript set.
 
-**MOC selection.** The MOC is resolved before transcription, so video content only
-contributes its file name; document text is already available. `Vault.find_mocs` walks every
+**MOC selection.** The MOC is resolved after transcription using the course name, all filenames and up to 4000 characters per readable source. Explicit MOC hints can also supply transcription vocabulary. `Vault.find_mocs` walks every
 entry of `Config.search_paths` recursively and ignores roots outside `notes_root`,
 because a MOC must be inside the notes root to be updated. The notes root is always
 part of `search_paths` (implicitly, even when `config.toml` does not list it), so the
@@ -114,7 +112,7 @@ is created in the first configured root inside the vault (else `University/`, el
 vault root) with a `## Table of Contents` heading, and `moc_created` is recorded.
 
 **Figures.** For PDF sources, `pdf_images.py` runs `pdftohtml -xml -hidden`, keeps the
-image bounding boxes and captions and drops the duplicate files poppler emits for soft
+image bounding boxes and captions, composites the visible rectangle with `pdftoppm` at 108 dpi and drops the duplicate files poppler emits for soft
 masks (deduplicated by content hash). Images stay in the job directory until `apply`,
 which copies only the figures referenced by notes that were actually written into
 `Config.attachments_root`; a dry run therefore leaves nothing behind. Placement is
@@ -167,6 +165,16 @@ the card style rules (question fronts, atomic answers, one blank line between ca
 Splitting compose per note keeps outputs under the provider's token limit and limits
 blast radius: a malformed note does not invalidate the whole run.
 
+**Optional revisions.** After all groups, `tidy_notes = "review"` requests a validated
+`Revision` for each distinct applied path. Only an interactive reader can authorize
+a whole-note replacement. The applier checks protected content, displays the diff
+and rejects a stale preview. Decisions are checkpointed per path. The default is off.
+
+**Agent boundary.** The API client adapts chat requests for each hosted endpoint.
+The two CLI backends run in an empty temporary directory and receive text on stdin.
+Their output passes through the same parser and phase contracts. The writing experiment
+shares the baseline outline and extraction. Its candidate never reaches the applier.
+
 ## Write safety
 
 `vault.apply_change(path, new_text, expect_only_additions=True)`:
@@ -210,7 +218,7 @@ within budget.
 ## State machine
 
 `state.py` stores `state.json` per job with one status per global `Stage`
-(`sources`, `prepare`, `audio`, `transcribe`, `extract`, `group`) plus a `GroupState` per
+(`sources`, `audio`, `transcribe`, `prepare`, `extract`, `group`) plus a `GroupState` per
 topic group holding the status of the four per-group stages. `completed()` requires every
 global stage and every per-group stage to be `done` or `skipped`. Re-running an interrupted
 job continues from the first non-done stage. Artifacts are written before the stage is marked done, so
@@ -227,7 +235,7 @@ performs the write.
 
 Completed jobs keep `job.json`, `state.json`, `sources.json`, `sources/sNN.txt`,
 `sources/sNN/` per-media artifacts, `02.transcript.txt`, `02.transcript.json`,
-`05.plan.json`, `apply.json`, `cards.json`, `report.md`, and logs. Audio, SRT, and
+`05.plan.json`, `apply.json`, `cards.json`, `report.md`, and logs. SRT files are retained by default. A sibling SRT is created only outside the vault and only when absent. Audio and
 intermediate extract/outline files are removed. **Sources are never deleted**; a
 recording, slide deck or PDF always stays where the user put it, so a later run can
 reuse it.
@@ -288,8 +296,7 @@ a freshly copied `config.toml.example` may point at a vault that does not exist
 yet.  The wizard (`wizard.py` + the `WizardState` handling in `tui.py`) has four
 pages -- vault, model, speech, review -- and deliberately covers only what the
 first run needs; every other option stays in the full settings modal (`s`).
-Two wizard-only choices map onto real keys: `llm_provider` selects the DeepSeek
-default, a local Ollama endpoint or a custom base URL, and `asr_mode` selects
+Two wizard-only choices map onto real keys: `llm_provider` selects a hosted API, a local Ollama endpoint, a custom base URL or a signed-in text CLI, and `asr_mode` selects
 the local pipeline or a remote transcription endpoint.  `y` on the review
 page creates the notes root if needed, goes through `write_config_values` and
 only then records the marker: there is no skip key, so the first run always

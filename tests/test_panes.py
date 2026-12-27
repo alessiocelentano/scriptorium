@@ -140,7 +140,7 @@ class PaneModuleIndependenceTests(unittest.TestCase):
     def test_every_builtin_box_is_placeable(self):
         self.assertEqual(
             placeable_names(),
-            ("sources", "changes", "flashcards", "input", "extras", "logs", "report"),
+            ("sources", "changes", "flashcards", "input", "extras", "logs", "stages", "report"),
         )
         carved = [name for name in known_names() if name not in placeable_names()]
         self.assertEqual(carved, [])
@@ -333,6 +333,24 @@ class PaneStateTests(unittest.TestCase):
         text = app.scr.text()
         for title in ("Sources ·", "Extras ·", "Changes", "Flashcards", "Report ·", "Input"):
             self.assertIn(title, text)
+
+    def test_borderless_default_renderer_uses_first_row_and_column(self):
+        from scriptorium.tui_layout import PaneRect
+
+        class Inline(Pane):
+            name = "inline"
+            borderless = True
+
+            def title(self, host):
+                return "Hidden title"
+
+            def rows(self, host):
+                return [("edge", "normal")], -1
+
+        app = self.app()
+        Inline().draw(app, PaneRect(y=0, x=0, h=1, w=4))
+        self.assertEqual("".join(app.scr.cells[0, x] for x in range(4)), "edge")
+        self.assertNotIn("Hidden title", app.scr.text())
 
     def test_report_pane_renders_loaded_report(self):
         app = self.app()

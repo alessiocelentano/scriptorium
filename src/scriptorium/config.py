@@ -19,6 +19,17 @@ from .tui_layout import DEFAULT_LAYOUT, LayoutNode, parse_layout
 # the default, not a special case.
 DEFAULT_LLM_MODEL = "deepseek-chat"
 DEFAULT_LLM_BASE_URL = "https://api.deepseek.com"
+OPENAI_URL = "https://api.openai.com/v1"
+ANTHROPIC_URL = "https://api.anthropic.com/v1"
+PROVIDER_KEYS = {OPENAI_URL: "OPENAI_API_KEY", ANTHROPIC_URL: "ANTHROPIC_API_KEY"}
+MODEL_OPTIONS = {
+    "tidy_notes": ("off", "review"),
+    "llm_backend": ("api", "claude", "codex"),
+    "note_granularity": ("balanced", "coarse", "fine"),
+    "extras_granularity": ("all", "essential", "off"),
+    "prompt_notification": ("bell", "off"),
+    "transcript_retention": ("keep", "delete"),
+}
 DEFAULT_LLM_TIMEOUT = 240.0
 
 # How the model is asked for JSON.  "object" sends
@@ -187,6 +198,13 @@ def _config_write_path() -> Path:
 class Config:
     notes_root: Path
     artifacts_dir: Path
+    tidy_notes: str = "off"
+    llm_backend: str = "api"
+    note_granularity: str = "balanced"
+    extras_granularity: str = "all"
+    prompt_notification: str = "bell"
+    transcript_retention: str = "keep"
+    compose_max_tokens: int = 8192
     llm_model: str = DEFAULT_LLM_MODEL
     llm_base_url: str = DEFAULT_LLM_BASE_URL
     llm_timeout: float = DEFAULT_LLM_TIMEOUT
@@ -228,6 +246,11 @@ class Config:
     tui_panes: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        if self.compose_max_tokens < 1:
+            raise ConfigurationError("compose_max_tokens must be positive")
+        for key, allowed in MODEL_OPTIONS.items():
+            if getattr(self, key) not in allowed:
+                raise ConfigurationError(f"{key} must be one of {', '.join(allowed)}")
         if self.llm_json_mode not in LLM_JSON_MODES:
             raise ConfigurationError(
                 "llm_json_mode must be one of "
@@ -237,9 +260,7 @@ class Config:
         # backends treat as "detect it from the audio".
         if str(self.language).strip().lower() in {"detect", "auto"}:
             object.__setattr__(self, "language", "")
-        object.__setattr__(
-            self, "llm_base_url", (self.llm_base_url or DEFAULT_LLM_BASE_URL).rstrip("/")
-        )
+        object.__setattr__(self, "llm_base_url", _normalize_llm_base_url(self.llm_base_url))
         # Speech recognition: an empty base URL is the only "local" switch, and
         # a base URL is the only "remote" switch.
         if self.asr_api_base_url:
@@ -374,7 +395,17 @@ class Config:
         # the effective one, so keep the two fields in sync.
         if "search_paths" in clean and "user_search_paths" not in clean:
             clean["user_search_paths"] = clean["search_paths"]
+        if (
+            "llm_base_url" in clean
+            and _normalize_llm_base_url(clean["llm_base_url"]) != self.llm_base_url
+            and "llm_api_key" not in clean
+        ):
+            clean["llm_api_key"] = ""
         return replace(self, **clean)
+
+
+def _normalize_llm_base_url(value: object) -> str:
+    return str(value or "").rstrip("/") or DEFAULT_LLM_BASE_URL
 
 
 def _read_toml(path: Path) -> dict[str, object]:
@@ -398,6 +429,7 @@ def load_config(*, require_notes_root: bool = True, **overrides: object) -> Conf
     """
     explicit_notes_root = overrides.pop("notes_root", None)
     explicit_artifacts_dir = overrides.pop("artifacts_dir", None)
+    explicit_llm_base_url = overrides.pop("llm_base_url", None)
 
     data = _read_toml(_config_path())
 
@@ -417,17 +449,35 @@ def load_config(*, require_notes_root: bool = True, **overrides: object) -> Conf
 
     pane_targets, pane_keys = _pane_tables(data.get("tui_panes"))
 
+    file_base = _normalize_llm_base_url(data.get("llm_base_url"))
+    base = _normalize_llm_base_url(
+        explicit_llm_base_url
+        if explicit_llm_base_url is not None
+        else os.environ.get("SCRIPTORIUM_LLM_BASE_URL") or file_base
+    )
+    budget = data.get("compose_max_tokens", 8192)
+    if type(budget) is not int or budget < 1:
+        raise ConfigurationError("compose_max_tokens must be a positive integer")
+    if (
+        overrides.get("llm_backend")
+        and overrides["llm_backend"] != data.get("llm_backend", "api")
+        and not overrides.get("llm_model")
+    ):
+        overrides["llm_model"] = DEFAULT_LLM_MODEL
     config = Config(
         notes_root=_path(notes_root) or _default_notes_root(),
         artifacts_dir=_path(artifacts_dir) or _default_artifacts_dir(),
+        tidy_notes=str(data.get("tidy_notes", "off")),
+        llm_backend=str(data.get("llm_backend", "api")),
+        note_granularity=str(data.get("note_granularity", "balanced")),
+        extras_granularity=str(data.get("extras_granularity", "all")),
+        prompt_notification=str(data.get("prompt_notification", "bell")),
+        transcript_retention=str(data.get("transcript_retention", "keep")),
+        compose_max_tokens=budget,
         llm_model=str(
             os.environ.get("SCRIPTORIUM_LLM_MODEL") or data.get("llm_model") or DEFAULT_LLM_MODEL
         ),
-        llm_base_url=str(
-            os.environ.get("SCRIPTORIUM_LLM_BASE_URL")
-            or data.get("llm_base_url")
-            or DEFAULT_LLM_BASE_URL
-        ).rstrip("/"),
+        llm_base_url=base,
         llm_timeout=float(
             str(
                 os.environ.get("SCRIPTORIUM_LLM_TIMEOUT")
@@ -435,9 +485,7 @@ def load_config(*, require_notes_root: bool = True, **overrides: object) -> Conf
                 or DEFAULT_LLM_TIMEOUT
             )
         ),
-        llm_api_key=str(
-            os.environ.get("SCRIPTORIUM_LLM_API_KEY") or data.get("llm_api_key") or ""
-        ).strip(),
+        llm_api_key=str(data.get("llm_api_key") or "").strip() if base == file_base else "",
         llm_json_mode=str(
             os.environ.get("SCRIPTORIUM_LLM_JSON_MODE")
             or data.get("llm_json_mode")
@@ -551,35 +599,29 @@ def load_config(*, require_notes_root: bool = True, **overrides: object) -> Conf
 def llm_api_key(config: Config | None = None) -> str:
     """Return the API key for the configured chat-completions endpoint.
 
-    Order: ``SCRIPTORIUM_LLM_API_KEY``, then ``llm_api_key`` from the settings
-    file, then the generic ``LLM_API_KEY`` and ``OPENAI_API_KEY``.  A custom
-    base URL without a key is accepted (local servers such as Ollama need none),
-    so the error only fires for the default endpoint.
+    Provider credentials are scoped to their exact API base URL.
     """
+    if config and config.llm_backend != "api":
+        return ""
+    base = config.llm_base_url if config else DEFAULT_LLM_BASE_URL
     explicit = os.environ.get("SCRIPTORIUM_LLM_API_KEY", "").strip()
     if explicit:
         return explicit
-    if config is not None and config.llm_api_key.strip():
+    if config and config.llm_api_key.strip():
         return config.llm_api_key.strip()
-    default_endpoint = config is None or config.llm_base_url == DEFAULT_LLM_BASE_URL
-    names = (
-        ("LLM_API_KEY",)
-        if default_endpoint
-        else (
-            "LLM_API_KEY",
-            "OPENAI_API_KEY",
-        )
-    )
-    for name in names:
-        value = os.environ.get(name, "").strip()
-        if value:
-            return value
-    if default_endpoint:
+    if base in PROVIDER_KEYS:
+        name = PROVIDER_KEYS[base]
+        key = os.environ.get(name, "").strip()
+        if not key:
+            raise ConfigurationError(f"no LLM API key for {base}. Set {name}")
+        return key
+    key = os.environ.get("LLM_API_KEY", "").strip()
+    if not key and base == DEFAULT_LLM_BASE_URL:
         raise ConfigurationError(
             "no LLM API key: set SCRIPTORIUM_LLM_API_KEY or llm_api_key in config.toml "
             "(LLM_API_KEY also works)"
         )
-    return ""
+    return key
 
 
 def asr_api_key(configured: str = "") -> str:
@@ -686,13 +728,20 @@ def write_config_value(key: str, value: object) -> Path:
 
 
 def write_config_values(values: dict[str, object]) -> Path:
-    """Persist configuration values, preserving the other keys.
+    """Persist configuration values and clear any key for a replaced endpoint.
 
     Nested tables such as ``tui_panes`` keep their TOML table syntax; a flat
     ``key = value`` rewrite would turn them into an unreadable string.
     """
     path = _config_write_path()
     data = _read_toml(path)
+    if (
+        "llm_base_url" in values
+        and "llm_api_key" not in values
+        and _normalize_llm_base_url(values["llm_base_url"])
+        != _normalize_llm_base_url(data.get("llm_base_url"))
+    ):
+        data.pop("llm_api_key", None)
     data.update(values)
     lines: list[str] = []
     _render_table(lines, "", data)
