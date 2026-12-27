@@ -1,0 +1,1 @@
+Cover every examinable result in the supplied material. Include decisive intermediate steps and course examples so the reader can prepare directly from these notes. Keep assessment logistics separate.

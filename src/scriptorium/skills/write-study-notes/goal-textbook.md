@@ -1,0 +1,1 @@
+Develop a self-contained chapter. Motivate the problem, introduce intuition and then develop precise reasoning. Include prerequisites only when unmet. Connect properties to consequences and explain limits.
