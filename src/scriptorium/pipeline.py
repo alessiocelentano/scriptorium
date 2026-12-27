@@ -947,6 +947,7 @@ class Pipeline:
                         self.config,
                         self.logger,
                         extra_tags=note.tags,
+                        course_content=note.course_content,
                     )
                 )
             except FlashcardError as exc:

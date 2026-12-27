@@ -123,13 +123,14 @@ def write_drafts(
     logger: Logger,
     *,
     extra_tags: list[str] | None = None,
+    course_content: bool = False,
 ) -> CardWriteResult:
     result = CardWriteResult(path=note_path, requested=len(cards))
     if not cards:
         return result
 
     text = vault.read(note_path)
-    if not note_has_flashcard_tag(text, extra_tags):
+    if not course_content and not note_has_flashcard_tag(text, extra_tags):
         result.skipped = len(cards)
         logger.warn(
             f"flashcards: {note_path} has no tag under #cs or #language; "
@@ -145,7 +146,11 @@ def write_drafts(
         vault.apply_change(note_path, prepared, action="add flashcards section")
 
     rendered = render_cards(cards)
-    changed, result.writer = _write_with_skill(vault, note_path, rendered, config, logger)
+    if course_content:
+        changed = _write_internal(vault, note_path, rendered, logger)
+        result.writer = "internal"
+    else:
+        changed, result.writer = _write_with_skill(vault, note_path, rendered, config, logger)
 
     result.written = len(cards) if changed else 0
     result.skipped = len(cards) - result.written
