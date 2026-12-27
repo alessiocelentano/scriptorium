@@ -30,7 +30,7 @@ scriptorium = "scriptorium.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-scriptorium = ["prompts/*.md", "skills/*/*"]
+scriptorium = ["prompts/*.md", "skills/*/*", "snippets/*.css"]
 
 [tool.ruff]
 line-length = 100
