@@ -115,3 +115,15 @@ class CourseJourney(unittest.TestCase):
         self.assertNotIn("course_analysis", self.calls)
         self.assertIn("A graph contains", (self.vault / "Knowledge/Graphs.md").read_text())
         self.assertEqual(study.read_bytes(), original)
+
+    def test_blind_comparison_retains_guide_and_evidence(self):
+        self.run_course("--compare-writing")
+        key = next((self.root / "data/jobs").glob("*/drafts/*/key.json"))
+        meta = json.loads(key.read_text())
+        self.assertIn(meta["candidate"], ["A", "B"])
+        self.assertTrue(meta["sources"])
+        self.assertEqual(len(meta["guide_digest"]), 64)
+        self.assertEqual(self.calls.count("compose"), 2)
+        for label in ["A", "B"]:
+            self.assertIn("vertices", (key.parent / f"{label}.md").read_text())
+        self.assertEqual(list(self.vault.iterdir()), [])
