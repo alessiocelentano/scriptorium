@@ -362,3 +362,39 @@ def heading_level_and_text(line: str) -> tuple[int, str] | None:
     text = match.group(2).strip()
     text = re.sub(r"\\([\\`*_{}\[\]()#+\-.!|])", r"\1", text)
     return len(match.group(1)), text
+
+
+class FactQuery(Contract):
+    query: str = Field(max_length=180)
+
+
+class Evidence(Contract):
+    index: int = Field(ge=0)
+    quote: str = Field(min_length=8, max_length=500)
+
+
+class Assessment(Contract):
+    verdict: Literal["supported", "contradicted", "uncertain"]
+    reason: str
+    evidence: list[Evidence] = Field(default_factory=list)
+    replacement: str = Field(default="", max_length=2000)
+
+
+class Finding(Contract):
+    sentence: str
+    line: int
+    verdict: Literal["supported", "contradicted", "uncertain", "skipped"]
+    reason: str
+    query: str = ""
+    citations: list[tuple[str, str]] = Field(default_factory=list)
+    replacement: str = ""
+
+
+class NoteCheck(Contract):
+    path: str
+    findings: list[Finding] = Field(default_factory=list)
+    outcome: str = "report only"
+
+
+class FactReport(Contract):
+    notes: list[NoteCheck] = Field(default_factory=list)

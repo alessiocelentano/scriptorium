@@ -28,6 +28,7 @@ class Stage(StrEnum):
     FLASHCARDS = "flashcards"
     REPORT = "report"
     TIDY = "tidy"
+    FACT_CHECK = "fact_check"
     CLEANUP = "cleanup"
 
 
@@ -43,6 +44,7 @@ STAGE_ORDER: tuple[Stage, ...] = (
     Stage.APPLY,
     Stage.FLASHCARDS,
     Stage.TIDY,
+    Stage.FACT_CHECK,
     Stage.CLEANUP,
     Stage.REPORT,
 )
@@ -61,6 +63,7 @@ STAGE_LABELS: dict[Stage, str] = {
     Stage.APPLY: "Apply note writes",
     Stage.FLASHCARDS: "Write draft flashcards",
     Stage.REPORT: "Write report",
+    Stage.FACT_CHECK: "Check final prose against web evidence",
     Stage.TIDY: "Review whole-note revisions",
     Stage.CLEANUP: "Clean intermediate artifacts",
 }
@@ -145,7 +148,7 @@ class JobState(BaseModel):
     def completed(self) -> bool:
         if any(
             self.status(stage) in {"running", "failed"}
-            for stage in (Stage.TIDY, Stage.CLEANUP, Stage.REPORT)
+            for stage in (Stage.TIDY, Stage.FACT_CHECK, Stage.CLEANUP, Stage.REPORT)
         ):
             return False
         if any(self.status(stage) != "done" for stage in GLOBAL_STAGES):

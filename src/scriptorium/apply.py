@@ -471,7 +471,7 @@ def _moc_has_link(moc_text: str, title: str) -> bool:
 
 
 def apply_revision(
-    vault: Vault, ui: ConsoleUI, path: str, original: str, revision: Revision
+    vault: Vault, ui: ConsoleUI, path: str, original: str, revision: Revision, *, evidence: str = ""
 ) -> ChangeRecord | None:
     """Only apply the exact whole-note change the reader explicitly accepted."""
 
@@ -499,7 +499,7 @@ def apply_revision(
     if vault.read(path) != original:
         raise LLMError("note changed during revision")
     diff = vault.preview_change(path, updated)
-    if not diff or not ui.review_revision(path, diff):
+    if not diff or not ui.review_revision(path, diff + ("\n" + evidence if evidence else "")):
         return None
     if vault.read(path) != original:
         raise LLMError("note changed during review")

@@ -100,6 +100,8 @@ transcript_retention = "keep" # keep delete
 compose_max_tokens = 8192
 # TUI help: Off by default. Review asks before applying each whole-note diff.
 tidy_notes = "off" # review asks before each whole-note revision
+# TUI help: Off by default. Report searches Tavily. Review also asks before correcting prose. Requires TAVILY_API_KEY and sends search queries externally.
+fact_check = "off"
 # TUI help: Blank uses environment credentials. A local endpoint may need no key.
 # llm_api_key = ""
 # How JSON is requested:
