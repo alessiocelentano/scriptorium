@@ -105,7 +105,7 @@ SECTIONS: tuple[SettingSection, ...] = (
                 "notes_root",
                 "Notes root",
                 KIND_PATH,
-                "Existing vault folder for notes. The wizard can create it.",
+                "Required vault folder for notes. The wizard can create it.",
                 target=PATH_DIR,
                 must_exist=True,
             ),
@@ -113,7 +113,8 @@ SECTIONS: tuple[SettingSection, ...] = (
                 "artifacts_dir",
                 "Artifacts dir",
                 KIND_PATH,
-                "Local job files and history. Keep this folder outside the vault.",
+                "Jobs and history default to the Scriptorium folder under XDG data "
+                "home. Keep them outside the vault.",
                 target=PATH_DIR,
             ),
             SettingField(
@@ -121,7 +122,7 @@ SECTIONS: tuple[SettingSection, ...] = (
                 "Search paths",
                 KIND_LIST,
                 "Folders searched for sources (completion, MOC lookup, Extras export). "
-                "Notes root will be automatically added",
+                "An empty list searches only the notes root.",
                 target=PATH_DIR,
                 must_exist=True,
             ),
@@ -149,7 +150,8 @@ SECTIONS: tuple[SettingSection, ...] = (
                 "llm_model",
                 "LLM model",
                 KIND_TEXT,
-                "Use your API model ID. CLI agents can use their own default model.",
+                "Defaults to deepseek-chat. Set the API model ID or leave the "
+                "default for CLI agents to choose.",
             ),
             SettingField(
                 "llm_base_url",
@@ -225,7 +227,7 @@ SECTIONS: tuple[SettingSection, ...] = (
                 "asr_api_protocol",
                 "ASR protocol",
                 KIND_CHOICE,
-                "OpenAI sends multipart audio. Hugging Face sends raw audio.",
+                "OpenAI sends multipart audio by default. Hugging Face sends raw audio.",
                 choices=_choices(
                     ("openai", "openai"),
                     ("huggingface", "huggingface"),
@@ -235,8 +237,9 @@ SECTIONS: tuple[SettingSection, ...] = (
                 "asr_api_key",
                 "ASR API key",
                 KIND_PASSWORD,
-                "Credential for the endpoint. SCRIPTORIUM_ASR_API_KEY, ASR_API_KEY, "
-                "OPENAI_API_KEY, GROQ_API_KEY, HF_TOKEN also work",
+                "Blank uses environment keys. SCRIPTORIUM_ASR_API_KEY overrides "
+                "this field. ASR_API_KEY, "
+                "OPENAI_API_KEY, GROQ_API_KEY, HF_TOKEN also work.",
             ),
             SettingField(
                 "asr_api_timeout",
@@ -250,8 +253,8 @@ SECTIONS: tuple[SettingSection, ...] = (
                 "asr_api_rpm",
                 "ASR requests/min",
                 KIND_INT,
-                "Transcription API rate limit: a burst up to this many requests goes "
-                "out at once, the rest wait. 0 sends every request as soon as it is ready",
+                "Set a remote request limit per minute. "
+                "Default 0 sends immediately. Positive limits queue excess requests.",
                 minimum=0,
             ),
             SettingField(
@@ -265,7 +268,8 @@ SECTIONS: tuple[SettingSection, ...] = (
                 "device",
                 "Device",
                 KIND_CHOICE,
-                "Auto selects available hardware. Force CPU, CUDA or MPS for local speech.",
+                "Auto selects available hardware by default. Force CPU, CUDA or MPS "
+                "for local speech.",
                 choices=_choices(
                     ("auto", "auto (detect)"),
                     ("cpu", "cpu"),
@@ -297,7 +301,8 @@ SECTIONS: tuple[SettingSection, ...] = (
                 "image_input",
                 "Image input",
                 KIND_CHOICE,
-                "Auto probes once per API model. Disable to rely on text and captions.",
+                "Auto probes by default. Enabled sends images without probing. "
+                "Disabled uses text and captions.",
                 choices=_choices(
                     ("auto", "auto (probe once)"),
                     ("enabled", "enabled"),
@@ -324,7 +329,7 @@ SECTIONS: tuple[SettingSection, ...] = (
                 "max_scanned_pages",
                 "Max scanned pages",
                 KIND_INT,
-                "Read up to 60 scanned pages per PDF by default. Lower to limit cost.",
+                "Read up to 60 scanned pages per PDF by default. Zero skips scanned pages.",
                 minimum=0,
             ),
             SettingField(
@@ -355,7 +360,8 @@ SECTIONS: tuple[SettingSection, ...] = (
                 "target_policy",
                 "Target policy",
                 KIND_CHOICE,
-                "Ask shows candidates. Auto uses scores. Create always makes a new note.",
+                "Ask shows candidates by default. Auto uses scores. Create always "
+                "makes a new note.",
                 choices=_choices(
                     ("ask", "ask (ranked candidates)"),
                     ("auto", "auto (above thresholds)"),
@@ -389,7 +395,8 @@ SECTIONS: tuple[SettingSection, ...] = (
                 "note_granularity",
                 "Note granularity",
                 KIND_CHOICE,
-                "Balanced groups concepts. Coarse favors overviews. Fine separates topics.",
+                "Balanced groups concepts by default. Coarse favors overviews. Fine "
+                "separates topics.",
                 choices=tuple(Choice(x) for x in MODEL_OPTIONS["note_granularity"]),
             ),
             SettingField(
@@ -403,7 +410,8 @@ SECTIONS: tuple[SettingSection, ...] = (
                 "extras_granularity",
                 "Extras",
                 KIND_CHOICE,
-                "Keep every aside by default, only actionable details or none.",
+                "All keeps every aside by default. Essential keeps actionable "
+                "details. Off skips extras.",
                 choices=tuple(Choice(x) for x in MODEL_OPTIONS["extras_granularity"]),
             ),
         ),
@@ -426,7 +434,8 @@ SECTIONS: tuple[SettingSection, ...] = (
                 "tui_layout",
                 "Layout",
                 KIND_TEXT,
-                "Pane topology: a | b, a / b, ( … ), name:weight",
+                "Default layout has three columns above input. Use | for columns, / "
+                "for rows and name:weight for size.",
             ),
             SettingField(
                 "prompt_notification",

@@ -186,3 +186,84 @@ The pane contract is documented in `docs/CUSTOM_PANES.md`; the public surface is
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+<!-- generated settings reference -->
+## Settings reference
+
+Refresh this table and the template with `PYTHONPATH=src python3 tests/test_settings_reference.py --write`.
+
+### Paths
+
+| Setting | Behavior |
+|---|---|
+| `notes_root` | Required vault folder for notes. The wizard can create it. |
+| `artifacts_dir` | Jobs and history default to the Scriptorium folder under XDG data home. Keep them outside the vault. |
+| `search_paths` | Folders searched for sources (completion, MOC lookup, Extras export). An empty list searches only the notes root. |
+| `attachment_dir` | Defaults to Attachments in the vault. An absolute path can point outside. |
+| `flashcard_skill` | Defaults to the bundled draft writer. A failed script uses internal insertion. |
+
+### Model
+
+| Setting | Behavior |
+|---|---|
+| `llm_model` | Defaults to deepseek-chat. Set the API model ID or leave the default for CLI agents to choose. |
+| `llm_base_url` | Defaults to DeepSeek. Changing the endpoint clears the stored key. |
+| `llm_api_key` | Blank uses environment credentials. A local endpoint may need no key. |
+| `llm_timeout` | Seconds before an API or agent call times out. Default 240. |
+| `llm_json_mode` | Object requests JSON by default. None omits the format for older servers. |
+| `llm_backend` | Use API credentials by default or sign in with Claude Code or Codex CLI. |
+| `compose_max_tokens` | API output budget per note. The default is 8192 tokens. Raise it for long notes. |
+
+### Speech-to-text
+
+| Setting | Behavior |
+|---|---|
+| `asr_model` | Local model directory or Hugging Face ID. Defaults to Whisper large v3. |
+| `asr_api_base_url` | Endpoint base URL, e.g. https://api.groq.com/openai/v1. Empty runs the local pipeline |
+| `asr_api_model` | Model id on that server, e.g. whisper-large-v3. It reuses the local ASR model id if missing |
+| `asr_api_protocol` | OpenAI sends multipart audio by default. Hugging Face sends raw audio. |
+| `asr_api_key` | Blank uses environment keys. SCRIPTORIUM_ASR_API_KEY overrides this field. ASR_API_KEY, OPENAI_API_KEY, GROQ_API_KEY, HF_TOKEN also work. |
+| `asr_api_timeout` | Seconds per remote transcription request. Default 600. |
+| `asr_api_rpm` | Set a remote request limit per minute. Default 0 sends immediately. Positive limits queue excess requests. |
+| `language` | English by default. Enter a language code, detect automatically or ask each run. |
+| `device` | Auto selects available hardware by default. Force CPU, CUDA or MPS for local speech. |
+| `batch_size` | Default 8 chunks per local batch. Lower this to use less memory. |
+| `transcript_retention` | Keep SRT files by default. Delete removes only generated job copies. |
+
+### Reading
+
+| Setting | Behavior |
+|---|---|
+| `image_input` | Auto probes by default. Enabled sends images without probing. Disabled uses text and captions. |
+| `scanned_pdf` | Vision sends page images to the API by default. OCR runs Tesseract locally. |
+| `ocr_languages` | Blank uses the OCR default. Join Tesseract language codes with +. |
+| `max_scanned_pages` | Read up to 60 scanned pages per PDF by default. Zero skips scanned pages. |
+| `extra_context_chars` | Default 2600 characters per related note. Less context reduces prompt size. |
+
+### Notes & cards
+
+| Setting | Behavior |
+|---|---|
+| `merge_policy` | Ask shows a diff by default. Apply accepts it. Manual writes conflict markers. |
+| `target_policy` | Ask shows candidates by default. Auto uses scores. Create always makes a new note. |
+| `target_auto_above` | Auto requires this score from 0 to 1. Default 0.85. |
+| `target_min_gap` | Auto requires the best match to lead by this much from 0 to 1. Default 0.15. |
+| `flashcard_max_per_note` | Keep up to 60 draft cards per note by default. Minimum 1. |
+| `note_granularity` | Balanced groups concepts by default. Coarse favors overviews. Fine separates topics. |
+| `tidy_notes` | Off by default. Review asks before applying each whole-note diff. |
+| `extras_granularity` | All keeps every aside by default. Essential keeps actionable details. Off skips extras. |
+
+### Interface
+
+| Setting | Behavior |
+|---|---|
+| `movement` | Vim uses modes by default. Standard uses arrow keys without modes. |
+| `tui_layout` | Default layout has three columns above input. Use \| for columns, / for rows and name:weight for size. |
+| `prompt_notification` | Bell rings once per prompt by default. Off keeps only the visual prompt. |
+
+### Warnings
+
+| Setting | Behavior |
+|---|---|
+| `disabled_warnings` | All are recorded by default. Uncheck a code to suppress it in reports. |
+<!-- end settings reference -->
