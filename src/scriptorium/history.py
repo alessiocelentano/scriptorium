@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -75,6 +76,7 @@ class HistoryEntry:
     sources: list[str] = field(default_factory=list)
     changes: list[DiffEntry] = field(default_factory=list)
     card_groups: list[CardGroup] = field(default_factory=list)
+    logs: list[str] = field(default_factory=list)
     extras: list[Aside] = field(default_factory=list)
 
     @property
@@ -118,6 +120,7 @@ class HistoryEntry:
             "sources": list(self.sources),
             "changes": [_diff_to_dict(entry) for entry in self.changes],
             "flashcards": [_group_to_dict(group) for group in self.card_groups],
+            "logs": self.logs,
             "extras": [aside.model_dump() for aside in self.extras],
         }
 
@@ -135,6 +138,7 @@ class HistoryEntry:
             sources=[str(path) for path in payload.get("sources") or []],
             changes=[_diff_from_dict(item) for item in payload.get("changes") or []],
             card_groups=[_group_from_dict(item) for item in payload.get("flashcards") or []],
+            logs=[str(line) for line in payload.get("logs") or []][-400:],
             extras=[Aside.model_validate(item) for item in payload.get("extras") or []],
         )
 
@@ -195,12 +199,40 @@ def record_run(
         status=status,
         error=error,
         sources=[str(source) for source in sources],
+        logs=read_logs(directory / "logs/run.jsonl"),
         changes=load_diff_entries(directory / "apply.json"),
         card_groups=load_card_groups(plan_path, directory / "cards.json"),
         extras=load_asides(plan_path, directory / "03.extract.json"),
     )
     HistoryStore(history_dir).save(entry)
     return entry
+
+
+def read_logs(path: Path) -> list[str]:
+    """Recover the last visible messages, tolerating an interrupted JSONL write."""
+    prefixes = {
+        "info": "::",
+        "step": ">>",
+        "success": "[ok]",
+        "warning": "[warn]",
+        "error": "[error]",
+    }
+    lines: deque[str] = deque(maxlen=400)
+    try:
+        with path.open(encoding="utf-8", errors="replace") as stream:
+            for line in stream:
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(record, dict):
+                    continue
+                prefix = prefixes.get(str(record.get("event")))
+                if prefix and record.get("message"):
+                    lines.append(f"{prefix} {record['message']}")
+    except OSError:
+        pass
+    return list(lines)
 
 
 def _safe_id(value: str) -> str:

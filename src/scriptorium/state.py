@@ -27,20 +27,22 @@ class Stage(StrEnum):
     APPLY = "apply"
     FLASHCARDS = "flashcards"
     REPORT = "report"
+    TIDY = "tidy"
     CLEANUP = "cleanup"
 
 
 STAGE_ORDER: tuple[Stage, ...] = (
     Stage.SOURCES,
-    Stage.PREPARE,
     Stage.AUDIO,
     Stage.TRANSCRIBE,
+    Stage.PREPARE,
     Stage.EXTRACT,
     Stage.GROUP,
     Stage.OUTLINE,
     Stage.COMPOSE,
     Stage.APPLY,
     Stage.FLASHCARDS,
+    Stage.TIDY,
     Stage.CLEANUP,
     Stage.REPORT,
 )
@@ -59,6 +61,7 @@ STAGE_LABELS: dict[Stage, str] = {
     Stage.APPLY: "Apply note writes",
     Stage.FLASHCARDS: "Write draft flashcards",
     Stage.REPORT: "Write report",
+    Stage.TIDY: "Review whole-note revisions",
     Stage.CLEANUP: "Clean intermediate artifacts",
 }
 
@@ -76,9 +79,9 @@ GROUP_STAGES: tuple[Stage, ...] = (
 
 GLOBAL_STAGES: tuple[Stage, ...] = (
     Stage.SOURCES,
-    Stage.PREPARE,
     Stage.AUDIO,
     Stage.TRANSCRIBE,
+    Stage.PREPARE,
     Stage.EXTRACT,
     Stage.GROUP,
 )
@@ -119,6 +122,7 @@ class JobState(BaseModel):
     stages: dict[str, str] = Field(default_factory=dict)
     artifacts: dict[str, str] = Field(default_factory=dict)
     error: str | None = None
+    tidy_reviewed: list[str] = Field(default_factory=list)
     unresolved_conflicts: bool = False
     warnings: list[dict[str, str]] = Field(default_factory=list)
     options: dict[str, object] = Field(default_factory=dict)
@@ -139,6 +143,11 @@ class JobState(BaseModel):
         return None
 
     def completed(self) -> bool:
+        if any(
+            self.status(stage) in {"running", "failed"}
+            for stage in (Stage.TIDY, Stage.CLEANUP, Stage.REPORT)
+        ):
+            return False
         if any(self.status(stage) != "done" for stage in GLOBAL_STAGES):
             return False
         if not self.groups:
@@ -177,22 +186,23 @@ class JobStore:
     def create(self, sources: list[Path], course: str, moc: str | None = None) -> JobState:
         if not sources:
             raise StageError("a job needs at least one source")
+        source_paths = [Path(source).expanduser().absolute() for source in sources]
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        base = f"{stamp}-{slugify(sources[0].stem, 36)}"
+        base = f"{stamp}-{slugify(source_paths[0].stem, 36)}"
         job_id = base
         counter = 2
         while self.job_dir(job_id).exists():
             job_id = f"{base}-{counter}"
             counter += 1
         first_media = next(
-            (path for path in sources if path.suffix.lower() in MEDIA_SUFFIXES), None
+            (path for path in source_paths if path.suffix.lower() in MEDIA_SUFFIXES), None
         )
         state = JobState(
             job_id=job_id,
             video=str(first_media or ""),
             course=course,
             moc=moc,
-            sources=[str(Path(path).expanduser()) for path in sources],
+            sources=[str(path) for path in source_paths],
         )
         directory = self.job_dir(job_id)
         directory.mkdir(parents=True, exist_ok=False)

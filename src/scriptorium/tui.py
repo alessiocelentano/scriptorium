@@ -131,7 +131,7 @@ from .settings import (
 )
 from .slash_commands import SLASH_COMMANDS, SlashCommand, matching_commands
 from .sources import clean_course_name
-from .state import STAGE_LABELS, JobStore, Stage
+from .state import GROUP_STAGES, STAGE_LABELS, JobStore, Stage
 from .tui_completion import (
     CompletionIndex,
     FileMatch,
@@ -779,7 +779,11 @@ class TuiApp:
                     self.current_job_id = getattr(state, "job_id", self.current_job_id)
                     self._reload_artifacts()
                 self.current_stage = ""
-                self.status = "job finished"
+                self.status = (
+                    "preview ready · /apply to write notes"
+                    if getattr(state, "options", {}).get("dry_run")
+                    else "job finished"
+                )
                 if self.quit_requested:
                     self.done = True
 
@@ -797,7 +801,7 @@ class TuiApp:
         if kind == "job_started":
             self.current_job_id = str(event.get("job_id") or "") or None
             self.running = True
-            self.stage_status = {}
+            self.stage_status = {s: "done" for s in event.get("completed", [])}
             self.current_stage = ""
             self.diff_entries = []
             self.card_groups = []
@@ -808,6 +812,9 @@ class TuiApp:
             self.extras_scroll = 0
             self.report_scroll = 0
         elif kind == "group_start":
+            for stage in GROUP_STAGES:
+                self.stage_status.pop(stage.value, None)
+            self.stage_status.update({s: "done" for s in event.get("completed", [])})
             self.current_group = str(event.get("topic") or event.get("group_id") or "")
             index = event.get("index")
             total = event.get("total")
@@ -965,6 +972,14 @@ class TuiApp:
             self.status = "type a source path or /run"
             return
         if self._is_slash_command(text):
+            if text == "/dry-run":
+                self._clear_input()
+                self.start_job(dry_run=True)
+                return
+            if text == "/apply":
+                self._clear_input()
+                self.start_resume(preview_only=True)
+                return
             if text == "/run":
                 self._clear_input()
                 self._start_job()
@@ -1247,7 +1262,7 @@ class TuiApp:
         self.current_group = ""
         self.group_position = ""
         self.stage_status = {}
-        self.log_lines = []
+        self.log_lines = list(entry.logs)
         self.log_scroll = 0
         self.running = False
         self.active = None
@@ -1262,7 +1277,7 @@ class TuiApp:
         if entry.resumable:
             self.status += " · /resume to continue"
 
-    def start_job(self) -> None:
+    def start_job(self, *, dry_run: bool = False) -> None:
         if self.running:
             self.status = "a job is already running"
             return
@@ -1286,6 +1301,7 @@ class TuiApp:
 
         course = clean_course_name(sources[0].stem)
         options = RunOptions(
+            dry_run=dry_run,
             course=course,
             moc=str(self.moc_hint) if self.moc_hint else None,
         )
@@ -1298,7 +1314,7 @@ class TuiApp:
             )
         )
 
-    def start_resume(self) -> None:
+    def start_resume(self, *, preview_only: bool = False) -> None:
         """Continue the loaded job from its first unfinished stage."""
         if self.running:
             self.status = "a job is already running"
@@ -1310,6 +1326,9 @@ class TuiApp:
             state = JobStore(self.config.artifacts_dir).load(self.current_job_id)
         except ScriptoriumError as exc:
             self.status = str(exc)
+            return
+        if preview_only and not (state.completed() and state.options.get("dry_run")):
+            self.status = "load a completed preview with /history first"
             return
         if state.completed() and not state.options.get("dry_run"):
             self.status = f"job {state.job_id} is already complete"
@@ -1404,13 +1423,21 @@ class TuiApp:
             request = self.prompt_requests.get_nowait()
         except queue.Empty:
             return
+        self.status = f"answer needed · {request.kind}"
+        if self.config.prompt_notification == "bell":
+            try:
+                curses.beep()
+            except curses.error:
+                pass
         if request.kind == "merge":
-            # A merge is reviewed inside the Changes box, never in a floating
-            # window: the diff and the y/n/m/a/q prompt replace its contents.
+            if self._merge_name is None:
+                request.box["response"] = "skip"
+                request.event.set()
+                self._on_log("[warn] merge skipped because no review pane is available")
+                return
             self.merge_review = request
-            if self._merge_name is not None:
-                self.focus = self._merge_name
-                self.active = self._merge_name
+            self.focus = self._merge_name
+            self.active = self._merge_name
             self.fullscreen = None
             self.editor.set_mode(self._base_mode())
             self._pull_editor()
@@ -1987,6 +2014,14 @@ class TuiApp:
             "search_paths": [str(path) for path in config.user_search_paths or ()],
             "attachment_dir": str(config.attachment_dir),
             "flashcard_skill": str(config.flashcard_skill),
+            "tidy_notes": config.tidy_notes,
+            "llm_backend": config.llm_backend,
+            "note_granularity": config.note_granularity,
+            "extras_granularity": config.extras_granularity,
+            "prompt_notification": config.prompt_notification,
+            "transcript_retention": config.transcript_retention,
+            "compose_max_tokens": str(config.compose_max_tokens),
+            "asr_api_rpm": str(config.asr_api_rpm),
             "llm_model": config.llm_model,
             "llm_base_url": config.llm_base_url,
             "llm_timeout": str(config.llm_timeout),
@@ -2178,6 +2213,8 @@ class TuiApp:
         if field.kind == KIND_CHOICE:
             if key in {" ", "e", "\n", "\r", curses.KEY_ENTER, 10, 13}:
                 state.values[field.key] = cycle_choice(field, str(state.values.get(field.key, "")))
+                if field.key == "llm_backend":
+                    state.values["llm_model"] = ""
                 state.message = "press s to save"
             return
 
@@ -2266,6 +2303,8 @@ class TuiApp:
                 entries[state.list_index] = converted
             state.values[field.key] = entries
         else:
+            if field.key == "llm_base_url" and converted != state.values.get(field.key):
+                state.values["llm_api_key"] = ""
             state.values[field.key] = converted
         state.editor = None
         state.editing = None
@@ -2354,12 +2393,15 @@ class TuiApp:
         overrides["notes_root"] = Path(str(raw["notes_root"])).expanduser()
         overrides["artifacts_dir"] = Path(str(raw["artifacts_dir"])).expanduser()
         try:
+            config = self.config.with_overrides(**overrides)
+            if not config.notes_root.is_dir():
+                raise ConfigurationError(
+                    f"notes_root directory does not exist: {config.notes_root}"
+                )
             write_config_values(file_values)
         except OSError as exc:
             state.message = f"cannot save: {exc}"
             return
-        try:
-            config = self.config.with_overrides(**overrides)
         except ConfigurationError as exc:
             state.message = f"invalid settings: {exc}"
             return
@@ -2445,6 +2487,8 @@ class TuiApp:
                 entries[state.list_index] = converted
             state.values[field.key] = entries
         else:
+            if field.key == "llm_base_url" and converted != state.values.get(field.key):
+                state.values["llm_api_key"] = ""
             state.values[field.key] = converted
         state.editor = None
         state.editing = None
@@ -2462,9 +2506,13 @@ class TuiApp:
         except ValueError as exc:
             state.message = str(exc)
             return
-        notes_root = Path(str(overrides["notes_root"])).expanduser()
         try:
-            notes_root.mkdir(parents=True, exist_ok=True)
+            config = self.config.with_overrides(**overrides)
+        except ConfigurationError as exc:
+            state.message = f"invalid settings: {exc}"
+            return
+        try:
+            config.notes_root.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             state.message = f"cannot create notes root: {exc}"
             return
@@ -2473,8 +2521,6 @@ class TuiApp:
         except OSError as exc:
             state.message = f"cannot save: {exc}"
             return
-        try:
-            config = self.config.with_overrides(**overrides)
         except ConfigurationError as exc:
             state.message = f"invalid settings: {exc}"
             return
@@ -2598,6 +2644,11 @@ class TuiApp:
         if field.kind == KIND_CHOICE:
             if key in {" ", "e", "\n", "\r", curses.KEY_ENTER, 10, 13}:
                 state.values[field.key] = cycle_choice(field, str(state.values.get(field.key, "")))
+                if field.key == "llm_provider":
+                    provider = str(state.values[field.key])
+                    state.values["llm_api_key"] = ""
+                    state.values["llm_model"] = ""
+                    state.values["llm_base_url"] = wizard.HOSTED.get(provider, "")
                 state.selected = min(state.selected, max(0, len(self._wizard_rows(state)) - 1))
             return
 
@@ -2748,7 +2799,11 @@ class TuiApp:
 
         hint = " Ctrl-L logs · f full · c commands · s settings "
         hint_width = len(hint) + 1
-        if cols > hint_width + 1:
+        header = next((self.panes[n] for n in self.panes if self.panes[n].header), None)
+        if header and self.running and self.current_stage:
+            status_width = min(32, cols // 3)
+            header.draw(self, PaneRect(0, status_width + 2, 1, cols - status_width - 3))
+        elif cols > hint_width + 1:
             self._addstr(0, cols - len(hint) - 1, hint, self._attr(STYLE_DIM))
             status_width = cols - hint_width - 3
         else:
@@ -2772,6 +2827,12 @@ class TuiApp:
             self._draw_settings(rows, cols)
         if self.modal is not None:
             self._draw_modal(rows, cols)
+
+        if self.merge_review is not None and self._merge_name:
+            h, w = max(8, rows * 4 // 5), max(36, cols * 4 // 5)
+            rect = PaneRect(y=(rows - h) // 2, x=(cols - w) // 2, h=h, w=w)
+            self._fill_rect(rect.y, rect.x, h, w)
+            self.panes[self._merge_name].draw_merge_review(self, rect)
 
         show_input_cursor = (
             self.focus == self._editor_name
@@ -3129,7 +3190,12 @@ class TuiApp:
             )
 
         list_y = y + 2
-        available = max(1, h - 6 - editor_rows)
+        help_lines = []
+        if 0 <= state.selected < len(section_rows) and not state.editor:
+            help_lines = _wrap(section_rows[state.selected].field.help, content_w)[: max(1, h // 3)]
+        available = max(1, h - 6 - editor_rows - len(help_lines))
+        for offset, line in enumerate(help_lines):
+            self._addstr(list_y + available + offset, content_x, line, self._attr(STYLE_DIM))
 
         if display:
             selected_display = 0

@@ -36,6 +36,12 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--course", help="Course name used to find the MOC (default: first source name)"
     )
+    run.add_argument(
+        "--compare-writing",
+        action="store_true",
+        default=None,
+        help="Preview baseline and experimental prose on the same outline",
+    )
     _add_pipeline_flags(run)
 
     resume = subparsers.add_parser("resume", help="Continue a job stopped by an error or a dry run")
@@ -63,6 +69,7 @@ def _add_pipeline_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--device", choices=["auto", "mps", "cuda", "cpu"], help="Torch device for ASR"
     )
+    parser.add_argument("--llm-backend", choices=("api", "claude", "codex"))
     parser.add_argument("--model", help="LLM model id")
     parser.add_argument("--llm-base-url", help="Base URL of an OpenAI-compatible LLM endpoint")
     parser.add_argument("--dry-run", action="store_true", default=None, help="Stop after the plan")
@@ -79,7 +86,10 @@ def _add_pipeline_flags(parser: argparse.ArgumentParser) -> None:
         "--keep-audio", action="store_true", default=None, help="Keep the MP3 after the run"
     )
     parser.add_argument(
-        "--keep-srt", action="store_true", default=None, help="Keep the SRT after the run"
+        "--keep-srt",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Keep the SRT after the run",
     )
     parser.add_argument("-y", "--yes", action="store_true", help="Accept default answers")
     parser.add_argument(
@@ -163,11 +173,13 @@ def _pipeline_context(args: argparse.Namespace) -> tuple[Config, ConsoleUI, Logg
         asr_api_base_url=args.asr_api_base_url,
         asr_api_rpm=args.asr_rpm,
         device=args.device,
+        llm_backend=args.llm_backend,
         llm_model=args.model,
         llm_base_url=args.llm_base_url,
     )
     logger = Logger(None, verbose=args.verbose)
     ui = ConsoleUI(
+        notify=config.prompt_notification == "bell",
         yes=args.yes,
         accept_merges=bool(args.accept_merges),
         interactive=False if args.non_interactive else None,
@@ -179,7 +191,8 @@ def _run_options(args: argparse.Namespace) -> RunOptions:
     return RunOptions(
         course=getattr(args, "course", "") or "",
         moc=args.moc,
-        dry_run=args.dry_run,
+        dry_run=True if getattr(args, "compare_writing", False) else args.dry_run,
+        compare_writing=getattr(args, "compare_writing", None),
         accept_merges=args.accept_merges,
         no_moc=args.no_moc,
         keep_audio=args.keep_audio,

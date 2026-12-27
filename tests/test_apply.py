@@ -98,6 +98,34 @@ class ApplyTests(unittest.TestCase):
         self.assertIn("rewritten line without heading", text)
         self.assertNotIn("old line", text)
 
+    def test_accepted_merge_preserves_scheduling_comments_and_conflicts(self):
+        path = self.root / "Existing.md"
+        self.plan.notes[1].action = "merge"
+        for protected in (
+            "<!--SR:preserve-->",
+            "<<<<<<< existing\nold\n=======\nnew\n>>>>>>> scriptorium",
+        ):
+            before = ("## Section\nold\n" + protected + "\n").encode()
+            path.write_bytes(before)
+            with self.subTest(line=protected):
+                result = apply_plan(
+                    self.plan, self.vault, ConsoleUI(), self.logger, accept_merges=True
+                )
+                self.assertEqual(path.read_bytes(), before)
+                self.assertNotIn("Existing.md", result.applied_paths)
+
+    def test_accepted_preview_cannot_overwrite_concurrent_edits(self):
+        path = self.root / "Existing.md"
+        self.plan.notes[1].action = "merge"
+
+        class EditingUI(ConsoleUI):
+            def review_merge(self, note, preview):
+                path.write_bytes(b"## Section\nchanged during review\n")
+                return "apply"
+
+        apply_plan(self.plan, self.vault, EditingUI(), self.logger, accept_merges=False)
+        self.assertEqual(path.read_bytes(), b"## Section\nchanged during review\n")
+
     def test_merge_needs_review_by_default(self):
         self.plan.notes[1].action = "merge"
         self.plan.notes[1].body = "## Section\n\nrewritten line\n"

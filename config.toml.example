@@ -65,10 +65,26 @@ movement = "vim"
 #   llm_base_url = "http://localhost:11434/v1"
 #   llm_model    = "llama3.1"
 # The key comes from SCRIPTORIUM_LLM_API_KEY, then llm_api_key below,
-#   then LLM_API_KEY.
+#   then OPENAI_API_KEY for https://api.openai.com/v1 or ANTHROPIC_API_KEY
+#   for https://api.anthropic.com/v1. Other servers can use LLM_API_KEY.
+# Set a provider model ID in llm_model when switching APIs.
+# For signed-in CLI agents use llm_backend = "codex" or "claude".
+# Select scanned_pdf = "ocr" for scanned pages with a CLI agent.
 llm_model = "deepseek-chat"
 llm_base_url = "https://api.deepseek.com"
 llm_timeout = 240.0
+# Use API credentials by default or sign in with Claude Code or Codex CLI.
+llm_backend = "api" # api claude codex
+# Balanced groups related concepts. Coarse favors a single overview. Fine separates topics.
+note_granularity = "balanced" # balanced coarse fine
+# Keep every aside by default, only actionable details or none.
+extras_granularity = "all" # all essential off
+# Ring the terminal bell once when a job needs an answer. Off keeps only the visual prompt.
+prompt_notification = "bell" # bell off
+# Keep SRT files by default. Delete removes only generated job copies.
+transcript_retention = "keep" # keep delete
+compose_max_tokens = 8192
+tidy_notes = "off" # review asks before each whole-note revision
 # llm_api_key = ""
 # How JSON is requested:
 #   "object": sends response_format {"type": "json_object"}

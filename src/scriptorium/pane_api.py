@@ -115,6 +115,8 @@ class PaneHost(Protocol):
     card_scroll: int
     asides: list[Any]
     extras_scroll: int
+    stage_status: dict[str, str]
+    group_position: str
     log_lines: list[str]
     log_scroll: int
     # Run report text (``report.md``) and its read-only scroll offset.
@@ -205,6 +207,13 @@ class Pane:
 
     #: The name used by ``tui_layout`` and ``[tui_panes]``.
     name: ClassVar[str] = ""
+    header: ClassVar[bool] = False
+    borderless: ClassVar[bool] = False
+
+    def draw_merge_review(self, host: PaneHost, rect: PaneRect) -> None:
+        """Draw a modal for a custom pane that owns merge review."""
+        self.draw(host, rect)
+
     #: True when the layout may place this pane directly.
     placeable: ClassVar[bool] = True
     #: Pane whose rectangle this one is carved out of, if any.
@@ -292,6 +301,7 @@ class Pane:
             rows,
             self.scroll(host),
             selected,
+            borderless=self.borderless,
             active=host.active == self.name,
         )
         if self.has_selection() and host.focus == self.name:
@@ -400,13 +410,13 @@ class ScrollablePane(Pane):
         """
         if rect is None:
             rect = host.layout_rects().get(self.name)
-        return max(1, (rect.w - 3) if rect is not None else 40)
+        return max(1, (rect.w - (1 if self.borderless else 3)) if rect is not None else 40)
 
     def viewport_height(self, host: PaneHost, rect: PaneRect | None = None) -> int:
         """Visible content rows inside the box."""
         if rect is None:
             rect = host.layout_rects().get(self.name)
-        return max(1, (rect.h - 2) if rect is not None else 1)
+        return max(1, (rect.h - (0 if self.borderless else 2)) if rect is not None else 1)
 
     def page_height(self, host: PaneHost) -> int:
         """Rows advanced by a full page (one row of context is kept)."""
@@ -439,7 +449,7 @@ class ScrollablePane(Pane):
 
     def draw(self, host: PaneHost, rect: PaneRect) -> None:
         """Draw the box with a scrollbar, keeping selection when present."""
-        if rect.h < 3 or rect.w < 4:
+        if rect.h < (1 if self.borderless else 3) or rect.w < 4:
             return
         focused = host.focus == self.name
         active = host.active == self.name
@@ -458,6 +468,7 @@ class ScrollablePane(Pane):
                 selected,
                 active=active,
                 scrollbar=True,
+                borderless=self.borderless,
             )
             if focused:
                 self.set_scroll(host, scroll)
@@ -476,11 +487,13 @@ class ScrollablePane(Pane):
             0,
             0,
             active=active,
+            borderless=self.borderless,
         )
+        inset = int(not self.borderless)
         viewport = self.viewport_height(host, rect)
         scroll = painter.draw_lines(
-            rect.y + 1,
-            rect.x + 1,
+            rect.y + inset,
+            rect.x + inset,
             viewport,
             self.content_width(host, rect),
             lines,
@@ -488,8 +501,8 @@ class ScrollablePane(Pane):
             active=active,
         )
         painter.draw_scrollbar(
-            rect.y + 1,
-            rect.x + rect.w - 2,
+            rect.y + inset,
+            rect.x + rect.w - 1 - inset,
             viewport,
             scroll,
             viewport,

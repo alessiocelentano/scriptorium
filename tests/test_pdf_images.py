@@ -143,6 +143,40 @@ class ExtractionTests(unittest.TestCase):
         self.assertEqual(image.caption, "Figure 1: Block diagram")
         self.assertEqual(image.vault_path, "Attachments/scriptorium/slides/s01-p01-01.png")
 
+    def test_external_directory_uses_the_rendered_page_region_and_a_short_embed(self):
+        pdf = self.root / "slides.pdf"
+        pdf.write_bytes(b"%PDF-1.4")
+        output = self.workdir / "pdf-s01"
+        output.mkdir(parents=True)
+        (output / "figure.png").write_bytes(PNG_HEADER)
+        (output / "document.xml").write_text(
+            '<pdf2xml><page number="1"><image top="10" left="20" width="100" '
+            'height="80" src="figure.png"/></page></pdf2xml>'
+        )
+
+        def run(cmd, **kwargs):
+            if cmd[0] == "pdftoppm":
+                Path(cmd[-1] + ".png").write_bytes(PNG_HEADER + b"composite")
+            return mock.Mock(returncode=0)
+
+        external = self.root / "outside"
+        with (
+            mock.patch("scriptorium.pdf_images.shutil.which", side_effect=lambda name: name),
+            mock.patch("scriptorium.pdf_images.subprocess.run", side_effect=run),
+        ):
+            harvest = extract_pdf_images(
+                pdf,
+                workdir=self.workdir,
+                vault_root=self.vault,
+                attachment_root=external,
+                source_id="s01",
+                slug="slides",
+            )
+        (image,) = harvest.images
+        self.assertEqual(image.vault_path, image.name)
+        self.assertFalse(external.exists())
+        publish_images([image], external)
+        self.assertEqual((external / image.name).read_bytes(), PNG_HEADER + b"composite")
 
     def test_page_sized_image_is_not_published_as_a_figure(self):
         pdf = self.root / "scanned.pdf"

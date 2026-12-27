@@ -6,12 +6,12 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .errors import VaultError
+from .errors import LLMError, VaultError
 from .log import Logger
-from .models import Plan, PlannedNote, TodoItem, heading_level_and_text
+from .models import Plan, PlannedNote, Revision, TodoItem, heading_level_and_text
 from .planning import moc_headings
 from .ui import ConsoleUI
-from .vault import ChangeRecord, Vault
+from .vault import ChangeRecord, Vault, _unified_diff
 from .warnings import RunWarning, WarningCode
 
 
@@ -107,7 +107,11 @@ def _apply_merges(
 
     for note in pending:
         try:
-            new_text = _merged_text(vault, note)
+            original = vault.read(note.path)
+            has_conflict = _has_conflict_markers(original)
+            new_text = original if has_conflict else _merged_text(vault, note)
+            if not has_conflict and _has_conflict_markers(new_text):
+                raise VaultError("the merge would introduce conflict markers")
         except VaultError as exc:
             result.refused.append(note.path)
             result.todos.append(
@@ -120,7 +124,31 @@ def _apply_merges(
             logger.error(f"merge refused for {note.path}: {exc}")
             continue
 
-        diff = vault.preview_change(note.path, new_text)
+        if has_conflict:
+            result.skipped_merges.append(note.path)
+            result.warnings.append(
+                RunWarning(
+                    code=WarningCode.UNRESOLVED_CONFLICT_MARKERS,
+                    message=(
+                        f"{note.path} already contains conflict markers; skipped the "
+                        "change until they are resolved."
+                    ),
+                    source=note.path,
+                )
+            )
+            result.todos.append(
+                TodoItem(
+                    kind="restructure",
+                    text=(
+                        f"Change to {note.path} was skipped because the note "
+                        "already contains unresolved conflict markers."
+                    ),
+                    note_path=note.path,
+                )
+            )
+            logger.warn(f"{note.path}: already has conflict markers; left the note alone")
+            continue
+        diff = _unified_diff(original, new_text, note.path)
         if not diff:
             logger.info(f"{note.path}: nothing to merge, the note is already up to date")
             continue
@@ -147,60 +175,29 @@ def _apply_merges(
         if decision == "manual" and note.action != "merge":
             decision = "skip"
 
-        if decision == "manual":
+        if decision != "skip":
             try:
-                existing = _existing_body(vault, note)
-            except VaultError as exc:
+                current = vault.read(note.path)
+            except (OSError, UnicodeDecodeError, VaultError):
+                current = None
+            if current != original:
                 result.refused.append(note.path)
-                result.todos.append(
-                    TodoItem(
-                        kind="review",
-                        text=f"Could not merge into {note.path}: {exc}",
-                        note_path=note.path,
-                    )
-                )
-                logger.error(f"merge refused for {note.path}: {exc}")
-                continue
-            if _target_has_markers(vault, note):
-                result.skipped_merges.append(note.path)
                 result.warnings.append(
                     RunWarning(
-                        code=WarningCode.UNRESOLVED_CONFLICT_MARKERS,
-                        message=(
-                            f"{note.path} already contains conflict markers; skipped the "
-                            "manual merge to avoid stacking them."
-                        ),
+                        code=WarningCode.WRITE_REFUSED,
+                        message=f"{note.path} changed during review. The change was discarded.",
                         source=note.path,
                     )
                 )
-                result.todos.append(
-                    TodoItem(
-                        kind="restructure",
-                        text=(
-                            f"Manual merge for {note.path} was skipped because the note "
-                            "already contains unresolved conflict markers."
-                        ),
-                        note_path=note.path,
-                    )
-                )
-                logger.warn(f"{note.path}: already has conflict markers; left the note alone")
                 continue
-            proposed = _proposed_body(note)
-            conflict_copy = _write_conflict(conflict_dir, note, existing, proposed)
+
+        if decision == "manual":
             try:
+                existing = _existing_body(vault, note)
+                proposed = _proposed_body(note)
                 conflict_text = _manual_merge_text(vault, note, existing, proposed)
-            except VaultError as exc:
-                result.refused.append(note.path)
-                result.todos.append(
-                    TodoItem(
-                        kind="review",
-                        text=f"Could not merge into {note.path}: {exc}",
-                        note_path=note.path,
-                    )
-                )
-                logger.error(f"merge refused for {note.path}: {exc}")
-                continue
-            try:
+                _ensure_scheduling_comments_unchanged(original, conflict_text)
+                conflict_copy = _write_conflict(conflict_dir, note, existing, proposed)
                 record = vault.apply_change(
                     note.path,
                     conflict_text,
@@ -252,6 +249,7 @@ def _apply_merges(
             continue
 
         try:
+            _ensure_scheduling_comments_unchanged(original, new_text)
             record = vault.apply_change(
                 note.path,
                 new_text,
@@ -337,12 +335,10 @@ def _has_conflict_markers(text: str) -> bool:
     )
 
 
-def _target_has_markers(vault: Vault, note: PlannedNote) -> bool:
-    """True when the target note already holds an unresolved conflict block."""
-    try:
-        return _has_conflict_markers(vault.read(note.path))
-    except VaultError:
-        return False
+def _ensure_scheduling_comments_unchanged(original: str, updated: str) -> None:
+    schedule = r"<!--SR:.*?-->"
+    if re.findall(schedule, original, re.S) != re.findall(schedule, updated, re.S):
+        raise VaultError("the merge would change scheduling comments")
 
 
 def _manual_merge_text(
@@ -472,3 +468,39 @@ def moc_entries(title: str, note_text: str) -> str:
 
 def _moc_has_link(moc_text: str, title: str) -> bool:
     return bool(re.search(rf"\[\[{re.escape(title)}(?:\||#|\]\])", moc_text, re.IGNORECASE))
+
+
+def apply_revision(
+    vault: Vault, ui: ConsoleUI, path: str, original: str, revision: Revision
+) -> ChangeRecord | None:
+    """Only apply the exact whole-note change the reader explicitly accepted."""
+
+    def protected(text: str) -> tuple[str, str, list[str]]:
+        front = re.match(r"\A---\r?\n.*?\r?\n---(?:\r?\n|$)", text, re.S)
+        cards = vault.find_flashcards_heading(text)
+        tail = "".join(text.splitlines(keepends=True)[cards[0] :]) if cards else ""
+        lines = [
+            line
+            for line in text.splitlines(keepends=True)
+            if any(mark in line for mark in ("<!--SR:", "<!--DRAFT:", ";;;", "???", "{{c"))
+        ]
+        return (front.group() if front else "", tail, lines)
+
+    updated = revision.body.replace("\r\n", "\n").rstrip("\n")
+    updated += original[len(original.rstrip("\r\n")) :].replace("\r\n", "\n")
+    if "\r\n" in original:
+        updated = updated.replace("\n", "\r\n")
+    if updated == original or not updated.strip():
+        return None
+    if any(mark in original or mark in updated for mark in ("<<<<<<<", ">>>>>>>")):
+        raise LLMError("unresolved conflict markers")
+    if protected(updated) != protected(original):
+        raise LLMError("revision changed protected metadata or flashcards")
+    if vault.read(path) != original:
+        raise LLMError("note changed during revision")
+    diff = vault.preview_change(path, updated)
+    if not diff or not ui.review_revision(path, diff):
+        return None
+    if vault.read(path) != original:
+        raise LLMError("note changed during review")
+    return vault.apply_change(path, updated, action="tidy", expect_only_additions=False)

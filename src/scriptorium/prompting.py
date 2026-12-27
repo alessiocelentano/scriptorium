@@ -25,3 +25,9 @@ def render(template: str, values: dict[str, Any]) -> str:
         return str(values[key])
 
     return PLACEHOLDER_RE.sub(replace, template)
+
+
+def study_writing_guide() -> str:
+    """Load only the instructions from the bundled experimental skill."""
+    skill = resources.files("scriptorium").joinpath("skills", "write-study-notes", "SKILL.md")
+    return skill.read_text(encoding="utf-8").split("\n---\n", 1)[1].strip()

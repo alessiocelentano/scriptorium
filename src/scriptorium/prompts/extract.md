@@ -40,7 +40,9 @@ Rules:
   university, lesson, link, curiosity, advice, logistics, remark. "text" preserves
   the useful detail (a URL, a date, a room, a warning) without adding commentary.
   "source" follows the same location-marker rule as a unit. Never move an aside into
-  a unit and never drop it because it is off-topic.
+  a unit. Apply this Extras policy: {{extras}}.
+  all keeps every aside. essential keeps only exams, deadlines, logistics and
+  actionable advice or links. off returns an empty list.
 
 JSON shape:
 {"units": [{"kind": "definition", "title": "Title", "content": "Text", "source": "00:00:00", "terms": ["term"], "images": [], "confidence": 0.9}], "asides": [{"kind": "exam", "text": "The exam is oral and covers chapters 1-4.", "source": "00:12:30"}], "topics": ["Topic"]}

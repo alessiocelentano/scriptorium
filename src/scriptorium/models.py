@@ -27,16 +27,12 @@ class Contract(BaseModel):
 def format_timestamp(seconds: float, *, srt: bool = False) -> str:
     """Format seconds as ``HH:MM:SS`` or ``HH:MM:SS,mmm`` (SRT)."""
     seconds = max(0.0, float(seconds))
-    hours, rem = divmod(seconds, 3600)
-    minutes, secs = divmod(rem, 60)
-    whole = int(secs)
-    if srt:
-        millis = int(round((secs - whole) * 1000))
-        if millis == 1000:
-            whole += 1
-            millis = 0
-        return f"{int(hours):02d}:{int(minutes):02d}:{whole:02d},{millis:03d}"
-    return f"{int(hours):02d}:{int(minutes):02d}:{whole:02d}"
+    total = max(0, round(seconds * 1000) if srt else int(seconds) * 1000)
+    whole, millis = divmod(total, 1000)
+    minutes, secs = divmod(whole, 60)
+    hours, minutes = divmod(minutes, 60)
+    stamp = f"{hours:02d}:{minutes:02d}:{secs:02d}"
+    return f"{stamp},{millis:03d}" if srt else stamp
 
 
 class Segment(Contract):
@@ -297,6 +293,10 @@ class Flashcard(Contract):
         return value if value in {"single", "reversed", "multi", "cloze"} else "single"
 
 
+class Revision(Contract):
+    body: str = Field(min_length=1)
+
+
 class ComposedNote(Contract):
     path: str
     body: str = ""
@@ -337,9 +337,7 @@ class Plan(Contract):
     notes: list[PlannedNote] = Field(default_factory=list)
     asides: list[Aside] = Field(default_factory=list)
     todos: list[TodoItem] = Field(default_factory=list)
-    created_at: str = Field(
-        default_factory=lambda: datetime.now(UTC).isoformat(timespec="seconds")
-    )
+    created_at: str = Field(default_factory=lambda: datetime.now(UTC).isoformat(timespec="seconds"))
     stats: dict[str, int | float | str] = Field(default_factory=dict)
 
     def note(self, path: str) -> PlannedNote | None:

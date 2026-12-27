@@ -62,6 +62,17 @@ def _values(**overrides):
 
 
 class WizardSchemaTests(unittest.TestCase):
+    def test_agent_access_round_trip(self):
+        for provider in ("codex", "claude", wizard.LLM_OPENAI, wizard.LLM_CLAUDE):
+            values = _values(llm_provider=provider, llm_model="test-model")
+            file_values, overrides = wizard.wizard_to_config(values)
+            config = Config(artifacts_dir=Path("jobs"), **overrides)
+            self.assertEqual(wizard.default_values(config)["llm_provider"], provider)
+            if provider in ("codex", "claude"):
+                self.assertEqual(file_values["llm_api_key"], "")
+            else:
+                self.assertEqual(file_values["llm_base_url"], wizard.HOSTED[provider])
+
     def test_pages_are_ordered_and_end_with_review(self):
         self.assertEqual(
             wizard.PAGE_KEYS,

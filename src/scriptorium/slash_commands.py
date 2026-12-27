@@ -33,6 +33,8 @@ SLASH_COMMANDS: tuple[SlashCommand, ...] = (
     SlashCommand("/new", "clear the current session"),
     SlashCommand("/history", "browse every run and load one"),
     SlashCommand("/resume", "continue the loaded job after an error"),
+    SlashCommand("/dry-run", "preview the collected sources without writing notes"),
+    SlashCommand("/apply", "apply the loaded preview with normal merge review"),
     SlashCommand("/wizard", "reopen the first-run setup wizard"),
 )
 

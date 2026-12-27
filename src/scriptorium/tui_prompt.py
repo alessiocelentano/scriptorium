@@ -47,5 +47,12 @@ class TuiConsoleUI(ConsoleUI):
     def choose_target(self, options: list[Any]) -> Any:
         return self._ask_request("target", {"options": list(options)})
 
+    def review_revision(self, path: str, preview: str) -> bool:
+        note = PlannedNote(path=path, title=path, action="merge", anchor="Whole note")
+        return (
+            self._ask_request("merge", {"note": note, "preview": preview, "revision": True})
+            == "apply"
+        )
+
     def review_merge(self, note: PlannedNote, preview: str) -> str:
         return self._ask_request("merge", {"note": note, "preview": preview})

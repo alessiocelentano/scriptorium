@@ -153,6 +153,7 @@ def extract_pdf_images(
         texts = _text_blocks(page)
         page_area = _page_area(page)
         counter = 0
+        rectangles: set[tuple[int, int, int, int]] = set()
         for image in page.iter("image"):
             src = output_dir / (image.get("src") or "")
             if not src.is_file():
@@ -167,13 +168,31 @@ def extract_pdf_images(
             if digest is None or digest in seen_hashes:
                 continue
             seen_hashes.add(digest)
-            counter += 1
             top = int(float(image.get("top") or 0))
             left = int(float(image.get("left") or 0))
+            rectangle = (left, top, width, height)
+            if rectangle in rectangles:
+                continue
+            rectangles.add(rectangle)
+            counter += 1
             caption, nearby = _describe(texts, top=top, left=left, height=height)
-            name = f"{source_id}-p{number:02d}-{counter:02d}.png"
+            stem = f"{source_id}-p{number:02d}-{counter:02d}"
+            rendered = _render_region(pdf, output_dir / stem, number, rectangle)
+            if rendered is not None:
+                src = rendered
+            else:
+                harvest.warnings.append(
+                    _extraction_warning(
+                        pdf, f"Page {number}: could not composite {stem}. Check the raw image."
+                    )
+                )
+            name = stem + src.suffix.lower()
             destination = attachment_root / "scriptorium" / slug / name
-            vault_path = destination.relative_to(vault_root).as_posix()
+            vault_path = (
+                destination.relative_to(vault_root).as_posix()
+                if destination.is_relative_to(vault_root)
+                else name
+            )
             harvest.images.append(
                 ExtractedImage(
                     id=f"{source_id}-{number}-{counter}",
@@ -190,6 +209,48 @@ def extract_pdf_images(
     return harvest
 
 
+def _render_region(
+    pdf: Path, prefix: Path, page: int, rect: tuple[int, int, int, int]
+) -> Path | None:
+    """Composite masks and overlaid labels at pdftohtml's default scale of 1.5."""
+    binary = shutil.which("pdftoppm")
+    if not binary:
+        return None
+    left, top, width, height = rect
+    x, y = max(0, left - 2), max(0, top - 2)
+    if width * height > 24_000_000 or left + width <= 0 or top + height <= 0:
+        return None
+    command = [
+        binary,
+        "-f",
+        str(page),
+        "-l",
+        str(page),
+        "-r",
+        "108",
+        "-singlefile",
+        "-png",
+        "-x",
+        str(x),
+        "-y",
+        str(y),
+        "-W",
+        str(left + width + 2 - x),
+        "-H",
+        str(top + height + 2 - y),
+        str(pdf),
+        str(prefix),
+    ]
+    try:
+        result = subprocess.run(command, capture_output=True, timeout=PDF_TIMEOUT, check=False)
+        path = prefix.with_suffix(".png")
+        if result.returncode == 0 and path.is_file() and path.stat().st_size:
+            return path
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return None
+
+
 def publish_images(images: list[ExtractedImage], vault_root: Path) -> list[str]:
     """Copy job-local images into the vault; returns the published paths."""
     published: list[str] = []
@@ -198,9 +259,18 @@ def publish_images(images: list[ExtractedImage], vault_root: Path) -> list[str]:
         if not source.is_file():
             continue
         destination = vault_root / image.vault_path
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        if not destination.exists():
-            shutil.copyfile(source, destination)
+        if not destination.resolve().is_relative_to(vault_root.resolve()):
+            continue
+        try:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            if destination.exists():
+                if destination.read_bytes() != source.read_bytes():
+                    continue
+            else:
+                with source.open("rb") as reader, destination.open("xb") as writer:
+                    shutil.copyfileobj(reader, writer)
+        except OSError:
+            continue
         published.append(image.vault_path)
     return published
 

@@ -187,6 +187,39 @@ class PipelineTests(unittest.TestCase):
             pipeline = Pipeline(self.config, self.ui, self.logger)
             return pipeline.run(sources or [self.video], options)
 
+    def test_transcript_contributes_to_moc_before_outline(self):
+        with mock.patch("scriptorium.vault.Vault.match_moc", return_value=[]) as match:
+            self.run_pipeline(RunOptions(course="Search"))
+        self.assertIn("A heuristic estimates", match.call_args.args[0])
+
+    def test_subtitles_export_after_preview_and_preserve_existing_files(self):
+        target = self.video.with_suffix(".srt")
+        state = self.run_pipeline(RunOptions(course="Test Course", dry_run=True))
+        self.assertFalse(target.exists())
+        Pipeline(self.config, self.ui, self.logger).resume(state.job_id, RunOptions())
+        self.assertIn("00:00:02,000", target.read_text())
+        target.write_bytes(b"keep")
+        self.run_pipeline(RunOptions(course="Test Course"))
+        self.assertEqual(target.read_bytes(), b"keep")
+
+    def test_vault_recordings_keep_subtitles_only_in_the_job(self):
+        media = self.vault_dir / "lecture.mp4"
+        media.write_bytes(b"recording")
+        state = self.run_pipeline(RunOptions(course="Test Course"), [media])
+        self.assertFalse(media.with_suffix(".srt").exists())
+        self.assertTrue((self.config.jobs_dir / state.job_id / "02.transcript.srt").exists())
+
+    def test_explicit_delete_subtitles_leaves_no_sidecar(self):
+        state = self.run_pipeline(RunOptions(course="Test Course", keep_srt=False))
+        self.assertFalse(self.video.with_suffix(".srt").exists())
+        self.assertFalse(list((self.config.jobs_dir / state.job_id).rglob("*.srt")))
+
+    def test_remote_queue_receives_configured_request_budget(self):
+        config = self.config.with_overrides(
+            asr_api_base_url="https://example.test/v1", asr_api_key="test", asr_api_rpm=7
+        )
+        self.assertEqual(Pipeline(config, self.ui, self.logger)._transcriber().settings.api_rpm, 7)
+
     def test_full_run_creates_note_cards_and_report(self):
         state = self.run_pipeline(RunOptions(course="Test Course", accept_merges=True))
         self.assertTrue(state.completed())
@@ -499,7 +532,17 @@ class PipelineTests(unittest.TestCase):
         report = (self.home / "jobs" / state.job_id / "report.md").read_text()
         self.assertIn("## Warnings", report)
 
+    def test_subtitle_rounding_carries_into_the_next_minute(self):
+        timed = Transcript(segments=[Segment(start=59.9998, end=3599.9999, text="Boundary")])
+        self.assertIn("00:01:00,000 --> 01:00:00,000", timed.to_srt())
+
+    def test_preview_keeps_extracted_images_for_application(self):
+        self._exercise_pdf(preview=True)
+
     def test_pdf_figures_are_embedded_and_published(self):
+        self._exercise_pdf(preview=False)
+
+    def _exercise_pdf(self, preview):
         slides = self.root / "slides.pdf"
         slides.write_bytes(b"%PDF-1.4")
         figure = self.root / "figure.png"
@@ -531,6 +574,14 @@ class PipelineTests(unittest.TestCase):
                 "flashcards": [],
             }
 
+        def harvest(workdir):
+            from dataclasses import replace
+
+            raw = workdir / "pdf-s01" / "image.png"
+            raw.parent.mkdir(parents=True, exist_ok=True)
+            raw.write_bytes(figure.read_bytes())
+            return ImageHarvest(images=[replace(image, file=str(raw))])
+
         config = self.config.with_overrides(image_input="disabled")
         with (
             mock.patch(
@@ -539,12 +590,18 @@ class PipelineTests(unittest.TestCase):
             ),
             mock.patch(
                 "scriptorium.pipeline.extract_pdf_images",
-                return_value=ImageHarvest(images=[image]),
+                side_effect=lambda *args, **kwargs: harvest(kwargs["workdir"]),
             ),
             mock.patch("scriptorium.llm.client.DeepSeekClient.chat_json", chat),
         ):
             pipeline = Pipeline(config, self.ui, self.logger)
-            state = pipeline.run([slides], RunOptions(course="Test Course", accept_merges=True))
+            state = pipeline.run(
+                [slides], RunOptions(course="Test Course", accept_merges=True, dry_run=preview)
+            )
+            if preview:
+                self.assertFalse((self.vault_dir / image.vault_path).exists())
+                state = pipeline.resume(state.job_id, RunOptions())
+                self.assertFalse((self.config.jobs_dir / state.job_id / "sources/pdf-s01").exists())
 
         self.assertTrue(state.completed())
         self.assertIn("s01-p01-01.png", prompts["extract"])

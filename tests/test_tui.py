@@ -858,7 +858,9 @@ min_width = 20
         assert state.editor is not None
         state.editor.set_text("not a layout /", 0)
         app._handle_settings_key("\n")
-        app._handle_settings_key("s")
+        with mock.patch("scriptorium.tui.write_config_values") as save:
+            app._handle_settings_key("s")
+        save.assert_not_called()
         self.assertIsNotNone(app.settings)
         self.assertIn("invalid settings", state.message)
 
@@ -1781,6 +1783,17 @@ class AppRenderTests(unittest.TestCase):
         self.assertIn("one source at a time", app.status)
         self.assertEqual(app.input_text, "nested/slides.pdf nested/slides-2.pdf")
 
+    def test_preview_command_sets_a_dry_run(self):
+        app = TuiApp(config=self.config.with_overrides(llm_backend="codex"))
+        app.scr = FakeScreen()
+        app.source_paths = [self.root / "nested" / "slides.pdf"]
+        app.input_text = "/dry-run"
+        app.focus = "input"
+        app._sync_editor_from_fields()
+        with mock.patch.object(app, "_begin_job") as begin:
+            app._handle_input_key("\n")
+        self.assertTrue(begin.call_args.args[0].options.dry_run)
+
     def test_slash_run_starts_the_job_with_the_collected_sources(self):
         app = TuiApp(config=self.config)
         app.scr = FakeScreen()
@@ -1986,7 +1999,7 @@ class AppRenderTests(unittest.TestCase):
         app._handle_normal_key("\n")
         self.assertTrue(app.diff_entries[0].expanded)
 
-    def test_merge_review_is_rendered_in_the_changes_box(self):
+    def test_merge_review_floats_above_the_changes_box(self):
         app = TuiApp(config=self.config)
         app.scr = FakeScreen()
         review = PromptModal(
@@ -1999,7 +2012,10 @@ class AppRenderTests(unittest.TestCase):
             event=threading.Event(),
         )
         app.prompt_requests.put(review)
-        app._maybe_accept_prompt()
+        with mock.patch("curses.beep") as beep:
+            app._maybe_accept_prompt()
+            app._maybe_accept_prompt()
+            beep.assert_called_once()
         self.assertIsNone(app.modal)
         self.assertIs(app.merge_review, review)
         app._draw()
@@ -2007,6 +2023,7 @@ class AppRenderTests(unittest.TestCase):
             "".join(app.scr.cells.get((y, x), " ") for x in range(app.scr.cols))
             for y in range(app.scr.rows)
         )
+        self.assertIn("Changes", text)
         self.assertIn("Review a merge", text)
         self.assertIn("y apply", text)
         app._handle_key("y")
@@ -2122,6 +2139,27 @@ class LogWindowTests(unittest.TestCase):
             )
             for offset in range(count)
         ]
+
+    def test_severity_follows_wrapped_log_lines(self):
+        app = TuiApp(config=self.config)
+        app.scr = FakeScreen()
+        app.log_lines = ["[warn] " + "test " * 80, "[error] failed"]
+        rows = app.panes["logs"].display_lines(app)
+        self.assertTrue(all(style == "warn" for text, style in rows[:-2]))
+        self.assertEqual(rows[-1][1], "error")
+
+    def test_stage_chain_resets_group_and_preserves_global_progress(self):
+        app = TuiApp(config=self.config)
+        app.scr = FakeScreen()
+        app._on_pipeline_event({"type": "job_started", "completed": ["sources"]})
+        app._on_pipeline_event({"type": "stage_done", "stage": "compose"})
+        app._on_pipeline_event({"type": "group_start", "index": 2, "total": 3})
+        app._on_pipeline_event({"type": "stage_start", "stage": "outline"})
+        app._draw()
+        header = self._screen_text(app).splitlines()[0]
+        for label in ("2/3", "✓", "▶", "·"):
+            self.assertIn(label, header)
+        self.assertNotIn("compose", app.stage_status)
 
     def test_logs_stay_hidden_until_the_window_is_opened(self):
         app = TuiApp(config=self.config)
@@ -3022,7 +3060,7 @@ class HistoryAndCommandsTests(unittest.TestCase):
         self.assertTrue(popup.is_command)
         self.assertEqual(
             {match.path for match in popup.matches},
-            {"/run", "/new", "/history", "/resume", "/wizard"},
+            {"/run", "/new", "/history", "/resume", "/wizard", "/dry-run", "/apply"},
         )
 
         app._handle_input_key("h")
@@ -3096,6 +3134,7 @@ class HistoryAndCommandsTests(unittest.TestCase):
                 )
             ],
             extras=[Aside(kind="exam", text="The exam is oral.")],
+            logs=["[warn] restored message"],
         )
         HistoryStore(self.config.history_dir).save(entry)
 
@@ -3128,6 +3167,8 @@ class HistoryAndCommandsTests(unittest.TestCase):
             for y in range(app.scr.rows)
         )
         self.assertIn("New.md", text)
+
+        self.assertEqual(app.log_lines, ["[warn] restored message"])
 
     def test_history_is_refused_while_a_job_runs(self):
         app = TuiApp(config=self.config)
@@ -3178,6 +3219,17 @@ class ResumeTests(unittest.TestCase):
         app.scr = FakeScreen()
         app.current_job_id = state.job_id
         return app
+
+    def test_apply_only_accepts_completed_previews(self):
+        state = self._job(finished=True)
+        app = self._app_with_loaded_job(state)
+        with mock.patch.object(app, "_begin_job") as begin:
+            app.start_resume(preview_only=True)
+            begin.assert_not_called()
+            state.options["dry_run"] = True
+            self.store.save(state)
+            app.start_resume(preview_only=True)
+            self.assertEqual(begin.call_args.args[0].job_id, state.job_id)
 
     def test_resume_without_a_loaded_job_points_to_history(self):
         app = TuiApp(config=self.config)

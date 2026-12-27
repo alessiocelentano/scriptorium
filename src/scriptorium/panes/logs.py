@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from ..pane_api import PaneHost, PaneRect, ScrollablePane
-from ..tui_render import STYLE_DIM, wrap
+from ..tui_render import STYLE_DIM, STYLE_ERROR, STYLE_WARN, wrap
 
 
 class LogsPane(ScrollablePane):
@@ -40,9 +40,7 @@ class LogsPane(ScrollablePane):
 
     # -- scroll --------------------------------------------------------------- #
 
-    def display_lines(
-        self, host: PaneHost, rect: PaneRect | None = None
-    ) -> list[tuple[str, str]]:
+    def display_lines(self, host: PaneHost, rect: PaneRect | None = None) -> list[tuple[str, str]]:
         """The log text soft-wrapped to the width of the box.
 
         One message is one entry in ``host.log_lines``, so each message is
@@ -54,7 +52,12 @@ class LogsPane(ScrollablePane):
         for index, message in enumerate(host.log_lines or ["(no logs yet)"]):
             if index:
                 lines.append(("", STYLE_DIM))
-            lines.extend((piece, STYLE_DIM) for piece in wrap(message, width))
+            style = STYLE_DIM
+            if message.startswith("[warn]"):
+                style = STYLE_WARN
+            elif message.startswith("[error]"):
+                style = STYLE_ERROR
+            lines.extend((piece, style) for piece in wrap(message, width))
         return lines
 
     def scroll(self, host: PaneHost) -> int:
