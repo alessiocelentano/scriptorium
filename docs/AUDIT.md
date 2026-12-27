@@ -1,8 +1,8 @@
 # Scriptorium verification report
 
 The integration suite covers 13 offline CLI journeys and seven pseudo-terminal
-scenarios. The local checkout also contains five tests for a separate issue
-drafting utility that is outside this release.
+scenarios. The writing comparison test uses simulated responses to verify that
+both versions receive the same input and only the baseline can reach the vault.
 
 ## Reproduce the checks
 

@@ -4,9 +4,10 @@ Instructions for coding agents working in this repository.
 
 ## What this project is
 
-`scriptorium` is a local pipeline: video lecture -> MP3 -> local speech-to-text transcript ->
-DeepSeek plan -> Obsidian notes -> draft flashcards. Read `README.md` and
-`docs/ARCHITECTURE.md` before changing behavior.
+Scriptorium turns recordings and documents into Obsidian notes and draft
+flashcards. Speech recognition can run locally or through a remote API. Planning
+uses a configured API or a signed-in Claude Code or Codex client. Read
+`README.md` and `docs/ARCHITECTURE.md` before changing behavior.
 
 ## Hard invariants
 
@@ -24,24 +25,30 @@ DeepSeek plan -> Obsidian notes -> draft flashcards. Read `README.md` and
    outside that review path.
 3. **New notes are automatic; merges require review.** `merge_policy` and
    `--accept-merges` decide; `--accept-merges` applies pending merges without an
-   interactive answer.
+   interactive answer. Whole-note revisions are separate. With `tidy_notes = "review"`,
+   show the full diff and require explicit approval for each note. Skip this pass
+   in previews and unattended runs. Refuse a stale diff if the note changed during
+   review. Preserve scheduling comments and unresolved conflicts.
 4. **Flashcards are always drafts.** Never emit an active card and never delete a
    `<!--SR:...-->` scheduling comment. A skill that lacks `add-drafts` (or fails for
    any reason) falls back to internal draft insertion; a skill that writes a non-draft
    line is reverted and those cards are written internally instead.
-5. **Sources are never deleted.** Recordings, slides, notes and PDFs stay where the user
-   put them; only intermediate artifacts (the MP3, the SRT) are cleaned up. Never add
-   code that removes a source path.
-6. **Keep the vault clean.** Job artifacts stay in `$SCRIPTORIUM_HOME`, never inside the
-   vault, except the notes the user asked for and the image attachments those notes
-   embed.
+5. **Preserve sources.** Never remove an input. Keep generated subtitles by default
+   in the job directory. After a successful import, export a sibling SRT only when
+   the recording is outside the vault and the destination is absent. The delete
+   option applies only to generated job copies.
+6. **Keep the vault clean.** Store jobs and history under `artifacts_dir`
+   (`SCRIPTORIUM_ARTIFACTS_DIR`), outside the vault. Preview writes belong in
+   the sandbox. Only approved note operations and their attachments belong in the vault.
 7. **Settings are machine-local.** Personal paths, the vault location, completion roots,
    model names and similar values live in the gitignored `config.toml` (repo-local in a
    source checkout) or `$XDG_CONFIG_HOME/scriptorium/config.toml`; never hard-code them
    in tracked code, tests, docs or prompts. `config.toml.example` is the tracked template
    and must be updated whenever `config.py` gains a setting. A new setting needs: a
    `Config` field, a resolver in `load_config`, a line in `config.toml.example`, and a
-   mention in `README.md`.
+   mention in `README.md`. For editable settings, define the help once in `settings.py`
+   and regenerate both references with
+   `PYTHONPATH=src python3 tests/test_settings_reference.py --write`.
 
 ## Layout
 
@@ -79,7 +86,8 @@ src/scriptorium/
   asr.py          lazy transformers speech-to-text pipeline
   vault.py        path safety, inventory, MOC matching, insert-only writes
   context.py      retrieval context for prompts (built from all source text)
-  llm/client.py   DeepSeek chat-completions client with JSON mode
+  llm/client.py   API adapters and structured response handling
+  llm/agents.py   non-interactive CLI clients with tools disabled
   planning.py     extract -> outline -> compose phases
   apply.py        deterministic plan applier
   flashcards.py   card validation, rendering, draft insertion
@@ -93,15 +101,19 @@ src/scriptorium/
 ./bin/scriptorium                 # opens the TUI (default)
 ./bin/scriptorium run <video> --course "<course>" --dry-run
 bash bin/scriptorium              # when the executable bit is not set yet
-python3 -m unittest discover -s tests -v
+PYTHONPATH=src python3 -m unittest discover -s tests -v
+ruff check src tests
+git diff --check
 ```
 
-After cloning, run `chmod +x bin/scriptorium` once; git records the mode.
 Copy `config.toml.example` to `config.toml` and edit the machine-local values
 (vault path, completion roots, model names). `config.toml` is gitignored.
 
 ## Conventions
 
+- The whole codebase is written in English: identifiers, docstrings, comments, prompts,
+  log messages, TUI strings and tests. Never mix Italian (or any other language) into
+  tracked code, comments or user-facing strings.
 - Python 3.11+, standard library first. `pydantic` is the only runtime dependency;
   `torch`/`transformers` are imported lazily inside `asr.py`.
 - Dataclasses or pydantic models for data crossing module boundaries. No raw dicts in
@@ -124,9 +136,9 @@ Copy `config.toml.example` to `config.toml` and edit the machine-local values
 - TUI editing: route input-line keys through `vimline.VimLineEditor`; do not add ad-hoc
   cursor or text-editing code to `tui.py`. The editor is curses-free and unit-tested, and
   `tui.py` only draws the block/insert cursor at the offset returned by the editor.
-- TUI settings: file-completion roots are an ordered list (`completion_root` plus
-  `completion_roots`). Read them through `Config.search_roots` and persist them with
-  `config.write_config_values`.
+- TUI settings: read effective completion roots from `Config.search_paths`.
+  Persist only `Config.user_search_paths` through `config.write_config_values`
+  so the implicit notes root does not become an explicit choice.
 - New TUI box: write one module under `panes/` exposing a `pane_api.Pane` subclass, then
   register it in `config.toml` under `[tui_panes]` and place it in `tui_layout`. Do not add
   a branch on a pane name in `tui.py`: a pane draws its own rectangle and handles its own
@@ -143,3 +155,16 @@ Copy `config.toml.example` to `config.toml` and edit the machine-local values
 - Mock the LLM client with `FakeLLM` (see `tests/test_planning.py`).
 - When testing insertion, assert both the new content and byte equality of untouched
   regions.
+
+
+## Writing comparisons
+
+Use `--compare-writing` with user-selected sources and a fixed provider and model.
+The preview shares extraction and outline across both versions. Keep the candidate
+guide in `src/scriptorium/skills/write-study-notes/SKILL.md` experimental until
+the user has reviewed comparisons. Only the baseline can be applied on resume.
+
+Follow the comparison protocol in `docs/AUDIT.md`. Check claims against source
+passages, record missing extraction evidence separately and retain a held-out
+source for the final comparison. Mocked responses verify the workflow only.
+Keep source material and comparison outputs out of version control.
