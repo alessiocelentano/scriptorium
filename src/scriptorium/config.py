@@ -550,8 +550,7 @@ def load_config(*, require_notes_root: bool = True, **overrides: object) -> Conf
         max_scanned_pages=int(
             str(
                 os.environ.get("SCRIPTORIUM_MAX_SCANNED_PAGES")
-                or data.get("max_scanned_pages")
-                or DEFAULT_MAX_SCANNED_PAGES
+                or data.get("max_scanned_pages", DEFAULT_MAX_SCANNED_PAGES)
             )
         ),
         merge_policy=str(

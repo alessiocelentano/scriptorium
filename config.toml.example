@@ -8,15 +8,18 @@
 # Notes root
 # Every note write is confined here; relative attachment
 #   paths resolve against it.
+# TUI help: Required vault folder for notes. The wizard can create it.
 notes_root = "~/Obsidian/Second Brain"
 
 # Pipeline artifacts (jobs, history, capability cache).
+# TUI help: Jobs and history default to the Scriptorium folder under XDG data home. Keep them outside the vault.
 artifacts_dir = "~/.local/share/scriptorium"
 
 # Search paths
 # Source folders used by file completion, Extras export targets and MOC lookup.
 # Leave this empty to configure them later in the first-run setup or settings;
 # the notes root is always included implicitly and needs no entry here.
+# TUI help: Folders searched for sources (completion, MOC lookup, Extras export). An empty list searches only the notes root.
 search_paths = []
 
 # TUI pane layout
@@ -45,6 +48,7 @@ search_paths = []
 # goes to its siblings, and a split left with one child collapses into it.
 # That is how "logs" shares the right column with flashcards and report only
 # after Ctrl-L.  Create your own pane using the API provided and your AI agent!
+# TUI help: Default layout has three columns above input. Use | for columns, / for rows and name:weight for size.
 tui_layout = [
   "(sources / extras) | changes | (flashcards / logs / report)",
   "input",
@@ -54,6 +58,7 @@ tui_layout = [
 #   "vim"      - keeps the modal input line (normal and insert mode) and uses
 #                h/j/k/l
 #   "standard" - removes the modes (the input line is always editable)
+# TUI help: Vim uses modes by default. Standard uses arrow keys without modes.
 movement = "vim"
 
 # ---------------------------------------------------------------------------
@@ -70,26 +75,38 @@ movement = "vim"
 # Set a provider model ID in llm_model when switching APIs.
 # For signed-in CLI agents use llm_backend = "codex" or "claude".
 # Select scanned_pdf = "ocr" for scanned pages with a CLI agent.
+# TUI help: Defaults to deepseek-chat. Set the API model ID or leave the default for CLI agents to choose.
 llm_model = "deepseek-chat"
+# TUI help: Defaults to DeepSeek. Changing the endpoint clears the stored key.
 llm_base_url = "https://api.deepseek.com"
+# TUI help: Seconds before an API or agent call times out. Default 240.
 llm_timeout = 240.0
 # Use API credentials by default or sign in with Claude Code or Codex CLI.
+# TUI help: Use API credentials by default or sign in with Claude Code or Codex CLI.
 llm_backend = "api" # api claude codex
 # Balanced groups related concepts. Coarse favors a single overview. Fine separates topics.
+# TUI help: Balanced groups concepts by default. Coarse favors overviews. Fine separates topics.
 note_granularity = "balanced" # balanced coarse fine
 # Keep every aside by default, only actionable details or none.
+# TUI help: All keeps every aside by default. Essential keeps actionable details. Off skips extras.
 extras_granularity = "all" # all essential off
 # Ring the terminal bell once when a job needs an answer. Off keeps only the visual prompt.
+# TUI help: Bell rings once per prompt by default. Off keeps only the visual prompt.
 prompt_notification = "bell" # bell off
 # Keep SRT files by default. Delete removes only generated job copies.
+# TUI help: Keep SRT files by default. Delete removes only generated job copies.
 transcript_retention = "keep" # keep delete
+# TUI help: API output budget per note. The default is 8192 tokens. Raise it for long notes.
 compose_max_tokens = 8192
+# TUI help: Off by default. Review asks before applying each whole-note diff.
 tidy_notes = "off" # review asks before each whole-note revision
+# TUI help: Blank uses environment credentials. A local endpoint may need no key.
 # llm_api_key = ""
 # How JSON is requested:
 #   "object": sends response_format {"type": "json_object"}
 #   "none":   omits the field for endpoints that reject it (the parser still
 #             tolerates prose and code fences).
+# TUI help: Object requests JSON by default. None omits the format for older servers.
 llm_json_mode = "object"
 
 # Speech-to-text.
@@ -108,25 +125,35 @@ llm_json_mode = "object"
 # The key comes from SCRIPTORIUM_ASR_API_KEY, then asr_api_key below, then the
 # usual provider variables (ASR_API_KEY, OPENAI_API_KEY, GROQ_API_KEY, HF_TOKEN,
 # HUGGING_FACE_HUB_TOKEN).
+# TUI help: Local model directory or Hugging Face ID. Defaults to Whisper large v3.
 asr_model = "openai/whisper-large-v3"
+# TUI help: Endpoint base URL, e.g. https://api.groq.com/openai/v1. Empty runs the local pipeline
 # asr_api_base_url = ""
+# TUI help: Model id on that server, e.g. whisper-large-v3. It reuses the local ASR model id if missing
 # asr_api_model = ""
+# TUI help: OpenAI sends multipart audio by default. Hugging Face sends raw audio.
 # asr_api_protocol = "openai" # openai | huggingface
+# TUI help: Blank uses environment keys. SCRIPTORIUM_ASR_API_KEY overrides this field. ASR_API_KEY, OPENAI_API_KEY, GROQ_API_KEY, HF_TOKEN also work.
 # asr_api_key = ""
+# TUI help: Seconds per remote transcription request. Default 600.
 asr_api_timeout = 600.0
 # Requests per minute toward the transcription API.  The sources and the chunks
 # of one long recording share a single budget: a burst up to this many requests
 # leaves at once and the rest wait for the next token.  0 sends every request as
 # soon as it is ready and leaves the pacing to the provider (429 answers are
 # retried with a backoff).
+# TUI help: Set a remote request limit per minute. Default 0 sends immediately. Positive limits queue excess requests.
 asr_api_rpm = 0
+# TUI help: Auto selects available hardware by default. Force CPU, CUDA or MPS for local speech.
 device = "auto"
+# TUI help: Default 8 chunks per local batch. Lower this to use less memory.
 batch_size = 8
 
 # Spoken language passed to the transcription backend.
 #   A code (e.g., "en" or "it") - forces it
 #   "detect"                    - leaves it to the backend's own language detection
 #   "ask"                       - prompts once per run
+# TUI help: English by default. Enter a language code, detect automatically or ask each run.
 language = "en"
 
 # Flashcard skill
@@ -138,20 +165,25 @@ language = "en"
 #       In order to not flood your precious decks, you can add flashcards as drafts,
 #       and then run an automations to "activate" a subset of them.
 #       Anyway, a skill without that command is still supported.
+# TUI help: Defaults to the bundled draft writer. A failed script uses internal insertion.
 # flashcard_skill = "~/path/to/your/skill/manage_flashcards.py"
+# TUI help: Keep up to 60 draft cards per note by default. Minimum 1.
 flashcard_max_per_note = 60
 
 # Maximum characters kept from each related-note excerpt in the prompt context.
+# TUI help: Default 2600 characters per related note. Less context reduces prompt size.
 extra_context_chars = 2600
 
 # Directory that receives images extracted from PDF sources.
 # A relative value resolves against notes_root
+# TUI help: Defaults to Attachments in the vault. An absolute path can point outside.
 attachment_dir = "Attachments"
 
 # Whether the configured model can read images.
 #   "auto"                  - probes the provider once and caches the answer in
 #                             $SCRIPTORIUM_ARTIFACTS_DIR/cache/capabilities.json
 #   "enabled" or "disabled" - to skip the probe
+# TUI help: Auto probes by default. Enabled sends images without probing. Disabled uses text and captions.
 image_input = "auto"
 
 # How a PDF page without a usable text layer is read.
@@ -168,17 +200,20 @@ image_input = "auto"
 #              handwriting and multi-column layouts are lost. Prefer it for
 #              batches of typed text scans; it needs the `tesseract` binary and
 #              its language data installed.
+# TUI help: Vision sends page images to the API by default. OCR runs Tesseract locally.
 scanned_pdf = "vision"
 
 # Tesseract language data for scanned_pdf = "ocr", joined with "+", (e.g., 
 #   "eng+ita")
 # Empty means Tesseract's own default language.
+# TUI help: Blank uses the OCR default. Join Tesseract language codes with +.
 ocr_languages = ""
 
 # Upper bound on pages read per PDF by the scanned-page fallback, so one long
 # scan cannot run up the bill or stall the job. Later pages keep no text and
 # produce a scanned_pdf_capped warning; raise the value to read them.
-max_scanned_pages = 100
+# TUI help: Read up to 60 scanned pages per PDF by default. Zero skips scanned pages.
+max_scanned_pages = 60
 
 # How a merge into an existing note is decided. A merge may edit or remove
 # existing lines, so the unified diff is always the thing being approved.
@@ -188,6 +223,7 @@ max_scanned_pages = 100
 #              recorded in the report and in apply.json).
 #   "manual" - always write git-style conflict markers into the note (never
 #              stacked) and report the run as unresolved.
+# TUI help: Ask shows a diff by default. Apply accepts it. Manual writes conflict markers.
 merge_policy = "ask"
 
 # How the target note of each planned note is chosen.
@@ -197,14 +233,18 @@ merge_policy = "ask"
 #              target_auto_above and it leads the runner-up by target_min_gap;
 #              otherwise create a new note and record the candidates as a TODO.
 #   "create" - always create a new note; candidates are still listed in the TODOs.
+# TUI help: Ask shows candidates by default. Auto uses scores. Create always makes a new note.
 target_policy = "ask"
 
 # Score thresholds for target_policy = "auto", both between 0 and 1.
+# TUI help: Auto requires this score from 0 to 1. Default 0.85.
 target_auto_above = 0.85
+# TUI help: Auto requires the best match to lead by this much from 0 to 1. Default 0.15.
 target_min_gap = 0.15
 
 # Warning codes that must never be recorded (see src/scriptorium/warnings.py for
 # the full list). Empty means every warning is kept.
+# TUI help: All are recorded by default. Uncheck a code to suppress it in reports.
 disabled_warnings = []
 
 # ---------------------------------------------------------------------------
