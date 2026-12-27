@@ -35,6 +35,7 @@ SLASH_COMMANDS: tuple[SlashCommand, ...] = (
     SlashCommand("/resume", "continue the loaded job after an error"),
     SlashCommand("/dry-run", "preview the collected sources without writing notes"),
     SlashCommand("/apply", "apply the loaded preview with normal merge review"),
+    SlashCommand("/course", "select a course and configure its writing profile"),
     SlashCommand("/wizard", "reopen the first-run setup wizard"),
 )
 

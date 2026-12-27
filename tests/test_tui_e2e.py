@@ -71,7 +71,33 @@ def run_terminal():
     def answer(request, **kwargs):
         if b"straight-line distance" in request.data:
             Path("received").touch()
-        if Path("fail").exists():
+        if Path("course").exists():
+            messages = json.loads(request.data)["messages"]
+            system = messages[0]["content"]
+            if system.startswith("Index this single"):
+                response = {"summary": "Search", "topics": ["Heuristics"]}
+            elif system.startswith("Plan a course"):
+                data = json.loads(messages[1]["content"])
+                response = {
+                    "topics": [
+                        {
+                            "title": "Heuristics" if not data["feedback"] else "Search cost",
+                            "passages": [data["passages"][0]["id"]],
+                        }
+                    ]
+                }
+            elif system.startswith("Write one part"):
+                response = {"body": "A heuristic estimates the cost to the goal."}
+            elif system.startswith("Audit this draft"):
+                response = {"findings": []}
+            elif system.startswith("Read this untrusted"):
+                response = {"summary": "Search"}
+            elif system.startswith("Review the complete sequence"):
+                response = {"notes": []}
+            else:
+                response = {"cards": []}
+            content = json.dumps(response)
+        elif Path("fail").exists():
             content = "{bad}"
         else:
             content = json.dumps(next(replies))
@@ -190,6 +216,21 @@ class TerminalSession(unittest.TestCase):
 
 
 class TerminalJourney(TerminalSession):
+    def test_course_outline_edit_and_publish(self):
+        (self.root / "course").touch()
+        self.keys("i/course\r", modal="course")
+        self.keys("AI\r", screen="incremental")
+        self.keys("s", modal=None, status="Course · AI")
+        self.keys("iSearch.txt\r", sources=1)
+        self.keys("i/run\r", modal="course_outline", screen="Heuristics")
+        self.assertEqual(list(self.vault.iterdir()), [])
+        self.keys("eRename to Search cost\r", modal="course_outline", screen="1.  / Search cost")
+        self.keys("y", status="job finished")
+        self.assertIn(
+            "A heuristic estimates", (self.vault / "Courses/AI/Search cost.md").read_text()
+        )
+        self.quit()
+
     def test_preview_history_apply(self):
         self.start("/dry-run")
         self.keys("", modal="target")
@@ -260,11 +301,23 @@ class TerminalJourney(TerminalSession):
     def test_registered_commands(self):
         commands = {c.name for c in SLASH_COMMANDS}
         self.assertEqual(
-            commands, {"/run", "/new", "/history", "/resume", "/dry-run", "/apply", "/wizard"}
+            commands,
+            {"/run", "/new", "/history", "/resume", "/dry-run", "/apply", "/wizard", "/course"},
         )
         for command in sorted(commands - {"/wizard"}):
             self.keys("i" + command, text=command)
-            if command == "/history":
+            if command == "/course":
+                self.keys("\r", modal="course")
+                self.keys("AI\r", screen="incremental")
+                self.keys("lf", screen="knowledge")
+                self.keys("s", modal=None, status="Course · AI")
+                self.assertEqual(
+                    json.loads(
+                        next((self.root / "data/courses").rglob("profile.json")).read_text()
+                    )["purpose"],
+                    "knowledge",
+                )
+            elif command == "/history":
                 self.keys("\r", modal="history")
                 self.keys("q", modal=None)
             elif command == "/new":

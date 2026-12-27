@@ -3060,7 +3060,7 @@ class HistoryAndCommandsTests(unittest.TestCase):
         self.assertTrue(popup.is_command)
         self.assertEqual(
             {match.path for match in popup.matches},
-            {"/run", "/new", "/history", "/resume", "/wizard", "/dry-run", "/apply"},
+            {"/run", "/new", "/history", "/resume", "/wizard", "/dry-run", "/apply", "/course"},
         )
 
         app._handle_input_key("h")

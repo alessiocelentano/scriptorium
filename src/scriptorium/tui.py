@@ -104,6 +104,7 @@ from .config import (
     mark_setup_complete,
     write_config_values,
 )
+from .course.profile import Profile, Profiles
 from .errors import ConfigurationError, ScriptoriumError, VaultError
 from .extra_notes import DEFAULT_EXPORT_NAME, write_extra_notes
 from .history import HistoryEntry, HistoryStore
@@ -361,6 +362,8 @@ class TuiApp:
     search_roots: list[Path] = field(default_factory=list)
     input_text: str = ""
     cursor: int = 0
+    course_name: str = ""
+    course_full: bool = False
     source_paths: list[Path] = field(default_factory=list)
     source_index: int = 0
     source_scroll: int = 0
@@ -996,6 +999,10 @@ class TuiApp:
                 self._clear_input()
                 self.start_resume()
                 return
+            if text == "/course":
+                self._clear_input()
+                self.open_course()
+                return
             if text == "/wizard":
                 self._clear_input()
                 self.open_setup_wizard()
@@ -1131,6 +1138,8 @@ class TuiApp:
         if self.running:
             self.status = "a job is already running"
             return
+        self.course_name = ""
+        self.course_full = False
         self.source_paths = []
         self.source_index = 0
         self.source_scroll = 0
@@ -1159,6 +1168,114 @@ class TuiApp:
         self.status = "new session · add sources and type /run"
 
     # -- commands ------------------------------------------------------------ #
+
+    def open_course(self) -> None:
+        if self.running:
+            self.status = "A job is already running"
+            return
+        self.modal = PromptModal(
+            kind="course", payload={"full": self.course_full}, box={}, event=threading.Event()
+        )
+        self.modal.editor = self._new_editor(self.course_name, mode=MODE_INSERT)
+        self.modal.editor.enter_insert(len(self.course_name))
+
+    def _course_key(self, modal: PromptModal, key: Any) -> None:
+        data = modal.payload
+        store = Profiles(self.config)
+        fields = list(Profile.model_fields)
+        field_name = fields[modal.selected]
+        try:
+            if modal.editor is not None:
+                if key == "\x1b":
+                    if "name" not in data:
+                        self.modal = None
+                    else:
+                        modal.editor = None
+                elif key in ("\n", "\r", curses.KEY_ENTER):
+                    value = modal.editor.text.strip()
+                    if "name" not in data:
+                        profile = store.load(value)
+                        data.update(name=value, profile=profile, changes={})
+                    else:
+                        profile = store.load(data["name"], {**data["changes"], field_name: value})
+                        data["profile"] = profile
+                        data["changes"][field_name] = getattr(profile, field_name)
+                    modal.message = ""
+                    modal.editor = None
+                else:
+                    modal.editor.handle_key(key)
+                return
+            profile = data["profile"]
+            values = profile.choices(field_name)
+            if key in ("q", "\x1b"):
+                self.modal = None
+            elif key == "f":
+                data["full"] = not data["full"]
+            elif key == "s":
+                if data["changes"]:
+                    store.update(data["name"], data["changes"])
+                self.course_name = data["name"]
+                self.course_full = bool(self.course_name and data["full"])
+                self.status = (
+                    f"Course · {self.course_name}" if self.course_name else "Vault defaults"
+                )
+                self.modal = None
+            elif self._is_down_key(key):
+                modal.selected = min(len(fields) - 1, modal.selected + 1)
+            elif self._is_up_key(key):
+                modal.selected = max(0, modal.selected - 1)
+            elif key in (
+                "h",
+                "l",
+                "\n",
+                "\r",
+                curses.KEY_ENTER,
+                curses.KEY_RIGHT,
+                curses.KEY_LEFT,
+            ):
+                current = getattr(profile, field_name)
+                if values:
+                    delta = -1 if key in ("h", curses.KEY_LEFT) else 1
+                    value = values[(values.index(current) + delta) % len(values)]
+                    data["changes"][field_name] = value
+                    data["profile"] = store.load(data["name"], data["changes"])
+                else:
+                    modal.editor = self._new_editor(str(current), mode=MODE_INSERT)
+                    modal.editor.enter_insert(len(str(current)))
+        except (ScriptoriumError, OSError) as exc:
+            modal.message = str(exc).replace("\n", " ")
+
+    def _draw_course(self, modal: PromptModal, rows: int, cols: int) -> None:
+        data = modal.payload
+        y, x, h, w = self._floating_rect(rows, cols, min(100, cols - 4), min(rows - 2, 38))
+        self._fill_rect(y, x, h, w)
+        items = []
+        title = "Course name · leave blank for vault defaults"
+        footer = "Enter open · Esc cancel"
+        if "name" in data:
+            mode = "full" if data["full"] else "incremental"
+            title = f"Course · {data['name'] or 'vault defaults'} · {mode}"
+            footer = "j/k select · h/l change · Enter edit · f full · s save · q cancel"
+            for index, (name, value) in enumerate(data["profile"].model_dump().items()):
+                items.append(
+                    (
+                        f"{name:<21} {value}"[: max(1, w - 4)],
+                        STYLE_SELECTED if index == modal.selected else STYLE_DIM,
+                    )
+                )
+        if modal.editor is not None:
+            footer = "Enter confirm · Esc cancel"
+            value = modal.editor.text[-max(1, w - 27) :]
+            if items:
+                items[modal.selected] = (
+                    f"{list(Profile.model_fields)[modal.selected]:<21} {value}▏",
+                    STYLE_SELECTED,
+                )
+            else:
+                items = [(f"Name: {value}▏", STYLE_SELECTED)]
+        modal.scroll = self._draw_box(
+            y, x, h, w, title, modal.message or footer, True, items, modal.scroll, modal.selected
+        )
 
     def open_commands(self) -> None:
         """Show the list of slash commands currently available."""
@@ -1302,7 +1419,9 @@ class TuiApp:
         course = clean_course_name(sources[0].stem)
         options = RunOptions(
             dry_run=dry_run,
-            course=course,
+            course="" if self.course_name else course,
+            workspace=self.course_name or None,
+            full_course=self.course_full or None,
             moc=str(self.moc_hint) if self.moc_hint else None,
         )
         label = sources[0].name if len(sources) == 1 else f"{len(sources)} sources"
@@ -2662,6 +2781,9 @@ class TuiApp:
         modal = self.modal
         if modal is None:
             return
+        if modal.kind == "course":
+            self._course_key(modal, key)
+            return
         if modal.kind == "course_outline":
             if modal.editor is not None:
                 if key == "\x1b":
@@ -3507,6 +3629,9 @@ class TuiApp:
     def _draw_modal(self, rows: int, cols: int) -> None:
         modal = self.modal
         if modal is None:
+            return
+        if modal.kind == "course":
+            self._draw_course(modal, rows, cols)
             return
         if modal.kind == "course_outline":
             y, x, h, w = self._floating_rect(rows, cols, max(20, cols - 6), max(6, rows - 4))
