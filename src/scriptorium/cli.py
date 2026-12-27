@@ -37,6 +37,15 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--course", help="Course name used to find the MOC (default: first source name)"
     )
+    run.add_argument("--workspace", help="Use a persistent course by name")
+    run.add_argument(
+        "--set",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="Override one course preference for this job",
+    )
+    run.add_argument("--full-course", action="store_true", help="Replace the course catalog")
     run.add_argument(
         "--compare-writing",
         action="store_true",
@@ -208,6 +217,9 @@ def _pipeline_context(args: argparse.Namespace) -> tuple[Config, ConsoleUI, Logg
 
 def _run_options(args: argparse.Namespace) -> RunOptions:
     return RunOptions(
+        workspace=getattr(args, "workspace", None),
+        preferences=assignments(getattr(args, "set", [])) or None,
+        full_course=getattr(args, "full_course", None),
         course=getattr(args, "course", "") or "",
         moc=args.moc,
         dry_run=True if getattr(args, "compare_writing", False) else args.dry_run,
