@@ -16,6 +16,9 @@ from .asr import ApiTranscriber, AsrSettings, LocalTranscriber, build_bias_promp
 from .audio import to_mp3
 from .config import LANGUAGE_ASK, SCANNED_PDF_VISION, Config, asr_api_key
 from .context import ContextBundle, build_context, load_glossary
+from .course.profile import Profiles, parse
+from .course.publication import index_path
+from .course.session import Workspace
 from .errors import (
     ConfigurationError,
     FlashcardError,
@@ -78,6 +81,9 @@ class RunOptions:
     keep_srt: bool | None = None
     compare_writing: bool | None = None
     fact_check: str | None = None
+    workspace: str | None = None
+    preferences: dict[str, object] | None = None
+    full_course: bool | None = None
 
 
 class Pipeline:
@@ -111,6 +117,16 @@ class Pipeline:
             raise ConfigurationError(f"source not found: {missing[0]}")
         course = options.course.strip() or clean_course_name(resolved[0].stem)
 
+        if options.workspace:
+            if options.moc or options.course:
+                raise ConfigurationError(
+                    "Use the workspace name instead of a separate course or MOC"
+                )
+            course = options.workspace
+            profile = Profiles(self.config).load(course, options.preferences)
+            options.preferences = profile.model_dump()
+        elif options.preferences or options.full_course:
+            raise ConfigurationError("Course settings require --workspace")
         state = self.store.create(resolved, course, options.moc)
         state.options = {key: value for key, value in asdict(options).items() if value is not None}
         state.options.pop("course", None)
@@ -316,7 +332,56 @@ class Pipeline:
         except Exception as report_error:
             self.logger.error(f"could not write failure report: {report_error}")
 
+    def _workspace(self, state: JobState) -> Workspace:
+        values = state.options.get("preferences")
+        if not isinstance(values, dict):
+            raise StageError("Course profile missing from job")
+        return Workspace(self.config, state.course, self.store.job_dir(state.job_id), parse(values))
+
+    def _course_stage(self, stage: Stage, state: JobState, group: GroupState | None) -> bool:
+        workspace = self._workspace(state)
+        if stage == Stage.PREPARE:
+            state.moc = index_path(state.course, workspace.profile)
+            state.artifacts["moc"] = state.moc
+            self._emit("moc_selected", moc=state.moc)
+        elif stage == Stage.EXTRACT:
+            workspace.analyze(
+                self._text_sources(state), self.logger, self._flag(state, "full_course")
+            )
+        elif stage == Stage.GROUP:
+            state.groups = [
+                GroupState(
+                    id="course",
+                    topic=state.course,
+                    source_ids=[s.id for s in self._source_files(state)],
+                )
+            ]
+        elif stage == Stage.OUTLINE:
+            workspace.plan(self._client(), self.ui)
+        elif stage == Stage.COMPOSE:
+            plan = workspace.compose(
+                self._client(), self.vault, self._flag(state, "compare_writing")
+            )
+            self._save_plan(state, plan, self._group_or_error(group))
+        elif stage == Stage.APPLY:
+            workspace.check_version()
+            if state.moc and not self._flag(state, "no_moc") and not self.vault.exists(state.moc):
+                self.vault.write_new(state.moc, f"# {state.course} MOC\n\n## Table of Contents\n")
+            self._apply(state, self._group_or_error(group))
+        elif stage == Stage.REPORT:
+            applied = self._load_apply()
+            if self.sandbox is None and not (
+                applied.refused or applied.skipped_merges or applied.conflicts
+            ):
+                workspace.commit()
+            self._report(state)
+        else:
+            return False
+        return True
+
     def _run_stage(self, stage: Stage, state: JobState, group: GroupState | None = None) -> None:
+        if state.options.get("workspace") and self._course_stage(stage, state, group):
+            return
         if stage is Stage.SOURCES:
             self._sources(state)
         elif stage is Stage.PREPARE:
