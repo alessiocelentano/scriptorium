@@ -24,11 +24,23 @@ from .errors import (
     ScriptoriumError,
     StageError,
 )
+from .fact_check import check_note
 from .flashcards import CardWriteResult, write_drafts
 from .history import record_run, state_status
 from .llm.client import DeepSeekClient
 from .log import Logger, Timer
-from .models import ExtractResult, Grouping, Outline, Plan, SourceGroup, TodoItem, Transcript
+from .models import (
+    ExtractResult,
+    FactReport,
+    Grouping,
+    NoteCheck,
+    Outline,
+    Plan,
+    Revision,
+    SourceGroup,
+    TodoItem,
+    Transcript,
+)
 from .pdf_images import ExtractedImage, extract_pdf_images, publish_images
 from .planning import (
     build_groups,
@@ -65,6 +77,7 @@ class RunOptions:
     keep_audio: bool | None = None
     keep_srt: bool | None = None
     compare_writing: bool | None = None
+    fact_check: str | None = None
 
 
 class Pipeline:
@@ -217,6 +230,15 @@ class Pipeline:
             and state.status(Stage.TIDY) != "done"
         ):
             self._run_one(state, Stage.TIDY)
+        mode = state.options.get("fact_check", self.config.fact_check)
+        if (
+            self.sandbox is None
+            and mode in ("review", "report")
+            and state.status(Stage.FACT_CHECK) != "done"
+        ):
+            self._run_one(state, Stage.FACT_CHECK)
+        elif mode == "off" and state.status(Stage.FACT_CHECK) in {"failed", "running"}:
+            state.set_status(Stage.FACT_CHECK, "skipped")
         for stage in (Stage.CLEANUP, Stage.REPORT):
             if state.status(stage) == "done":
                 continue
@@ -315,6 +337,8 @@ class Pipeline:
             self._apply(state, self._group_or_error(group))
         elif stage is Stage.FLASHCARDS:
             self._flashcards(state, self._group_or_error(group))
+        elif stage is Stage.FACT_CHECK:
+            self._fact_check(state)
         elif stage is Stage.TIDY:
             self._tidy(state)
         elif stage is Stage.CLEANUP:
@@ -1028,6 +1052,70 @@ class Pipeline:
             self.store.save(state)
         self._cache["apply_all"] = applied
 
+    def _fact_check(self, state: JobState) -> None:
+        applied = self._load_apply()
+        destination = self.store.artifact(state.job_id, "fact-check.json")
+        report = FactReport()
+        if destination.exists():
+            report = FactReport.model_validate_json(destination.read_bytes())
+        done = {note.path for note in report.notes}
+        for path in dict.fromkeys(applied.applied_paths):
+            if path in done:
+                continue
+            original = self.vault.read(path)
+            if "<<<<<<<" in original or ">>>>>>>" in original:
+                report.notes.append(NoteCheck(path=path, outcome="skipped unresolved conflict"))
+            else:
+                heading = self.vault.find_flashcards_heading(original)
+                note, updated = check_note(
+                    self._client(), path, original, heading[0] if heading else None
+                )
+                report.notes.append(note)
+                if (
+                    updated != original
+                    and state.options.get("fact_check", self.config.fact_check) == "review"
+                    and self.ui.interactive
+                    and not self.ui.yes
+                ):
+                    evidence = "\n".join(
+                        f"Line {item.line}: {url}"
+                        for item in note.findings
+                        if item.replacement
+                        for url, _ in item.citations
+                    )
+                    try:
+                        record = apply_revision(
+                            self.vault,
+                            self.ui,
+                            path,
+                            original,
+                            Revision(body=updated),
+                            evidence=evidence,
+                        )
+                    except LLMError as exc:
+                        note.outcome = f"refused: {exc}"
+                    else:
+                        note.outcome = "accepted" if record else "declined"
+                        if record:
+                            applied.merged.append(record)
+                            self._write_json(
+                                self.store.artifact(state.job_id, "apply.json"),
+                                json.dumps(_apply_dict(applied), indent=2),
+                            )
+                            self._emit(
+                                "file_changed",
+                                path=path,
+                                action="fact_check",
+                                diff=record.diff,
+                                added_lines=record.added_lines,
+                                removed_lines=record.removed_lines,
+                            )
+            self._write_json(destination, report.model_dump_json(indent=2))
+        if not report.notes:
+            self._write_json(destination, report.model_dump_json(indent=2))
+        state.artifacts["fact_check"] = destination.name
+        self._cache["apply_all"] = applied
+
     def _cleanup(self, state: JobState) -> None:
         job_dir = self.store.job_dir(state.job_id)
         for pattern in (
@@ -1453,6 +1541,17 @@ class Pipeline:
             "- Sources: " + (", ".join(f"`{source}`" for source in state.sources) or "-"),
             f"- MOC: `{state.moc or '-'}`",
         ]
+        if state.artifacts.get("fact_check"):
+            audit = FactReport.model_validate_json(
+                self.store.artifact(state.job_id, "fact-check.json").read_bytes()
+            )
+            findings = [item for note in audit.notes for item in note.findings]
+            counts = ", ".join(
+                f"{sum(item.verdict == key for item in findings)} {key}"
+                for key in ("supported", "contradicted", "uncertain", "skipped")
+            )
+            lines.append(f"- Web evidence before corrections: {counts}. See `fact-check.json`.")
+            lines.extend(f"  - {note.path}: {note.outcome}" for note in audit.notes)
         duration = state.options.get("audio_duration")
         if duration:
             lines.append(f"- Duration: {float(str(duration)):.0f}s")

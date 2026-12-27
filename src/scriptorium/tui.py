@@ -2014,6 +2014,7 @@ class TuiApp:
             "search_paths": [str(path) for path in config.user_search_paths or ()],
             "attachment_dir": str(config.attachment_dir),
             "flashcard_skill": str(config.flashcard_skill),
+            "fact_check": config.fact_check,
             "tidy_notes": config.tidy_notes,
             "llm_backend": config.llm_backend,
             "note_granularity": config.note_granularity,

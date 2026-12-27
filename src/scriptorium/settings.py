@@ -400,6 +400,14 @@ SECTIONS: tuple[SettingSection, ...] = (
                 choices=tuple(Choice(x) for x in MODEL_OPTIONS["note_granularity"]),
             ),
             SettingField(
+                "fact_check",
+                "Web fact check",
+                KIND_CHOICE,
+                "Off by default. Report searches Tavily. Review also asks before correcting "
+                "prose. Requires TAVILY_API_KEY and sends search queries externally.",
+                choices=tuple(Choice(x) for x in MODEL_OPTIONS["fact_check"]),
+            ),
+            SettingField(
                 "tidy_notes",
                 "Final review",
                 KIND_CHOICE,

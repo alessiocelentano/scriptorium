@@ -147,6 +147,32 @@ folder contains `units.json`, `baseline.json` and `candidate.json`. Only the bas
 can be applied with resume. The [experimental guide](src/scriptorium/skills/write-study-notes/SKILL.md)
 is inactive during ordinary imports.
 
+### Optional final web fact check
+
+Set `TAVILY_API_KEY` in the environment. Choose **Web fact check** under
+**Notes & cards** or run `scriptorium run lecture.md --fact-check review`.
+The default is `off`. The CLI selection follows a preview into resume and
+can be overridden with `--fact-check off`. Previews never search the web.
+
+After all note edits and before cleanup and reporting, `report` checks prose
+in every written note, including pre-existing body text in updated notes.
+`review` also presents proposed corrections and evidence URLs in a diff per
+note. Only explicit approval writes changes. Unattended runs produce a report.
+Cards are protected and may need separate review after a factual correction.
+
+Each eligible sentence goes to the configured model for public search terms.
+[Tavily Search](https://docs.tavily.com/documentation/api-reference/endpoint/search)
+receives the query. The model assesses returned excerpts. Each sentence can
+cost two model calls and one search. Avoid enabling this on confidential notes.
+Query filtering cannot guarantee anonymity.
+
+The job's `fact-check.json` records line numbers, verdicts, reasons, matched
+quotations and URLs. Missing or unmatched evidence cannot trigger a correction.
+Excerpts may be incomplete or wrong. Read the linked sources before accepting.
+Segmentation uses line and punctuation boundaries. Headings, code, tables,
+frontmatter and flashcards are excluded. Some links and identifiers are skipped.
+A search failure leaves the job resumable from the last completed note.
+
 ### Import and review settings
 
 - Use `/dry-run` to preview changes in the TUI and `/apply` to apply the loaded preview.
@@ -250,6 +276,7 @@ Refresh this table and the template with `PYTHONPATH=src python3 tests/test_sett
 | `target_min_gap` | Auto requires the best match to lead by this much from 0 to 1. Default 0.15. |
 | `flashcard_max_per_note` | Keep up to 60 draft cards per note by default. Minimum 1. |
 | `note_granularity` | Balanced groups concepts by default. Coarse favors overviews. Fine separates topics. |
+| `fact_check` | Off by default. Report searches Tavily. Review also asks before correcting prose. Requires TAVILY_API_KEY and sends search queries externally. |
 | `tidy_notes` | Off by default. Review asks before applying each whole-note diff. |
 | `extras_granularity` | All keeps every aside by default. Essential keeps actionable details. Off skips extras. |
 

@@ -18,7 +18,12 @@ class StagesPane(Pane):
     def chain(self, host: PaneHost, width: int) -> str:
         marks = {"done": "✓", "running": "▶", "failed": "!", "skipped": "–"}
         group = (host.group_position + " ") if host.group_position else ""
-        stages = [s for s in STAGE_ORDER if s != Stage.TIDY or host.config.tidy_notes == "review"]
+        stages = [
+            s
+            for s in STAGE_ORDER
+            if (s != Stage.TIDY or host.config.tidy_notes == "review")
+            and (s != Stage.FACT_CHECK or host.config.fact_check != "off")
+        ]
         for size in (12, 5, 3, 1, 0):
             parts = [
                 marks.get(host.stage_status.get(s.value, ""), "·") + s.value[:size] for s in stages

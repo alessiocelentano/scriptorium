@@ -256,3 +256,60 @@ class CliJourney(unittest.TestCase):
         self.assertNotEqual(baseline[0], candidate[0])
         self.invoke("resume", job.name)
         self.assertNotIn("Experimental content", (self.vault / "Test Note.md").read_text())
+
+    def test_final_fact_check_waits_for_review_and_does_not_repeat(self):
+        from test_fact_check import HIT, VERDICT
+
+        from scriptorium.ui import ConsoleUI
+
+        self.answers[-1]["body"] = "## Sky\n\nEarth has two moons."
+        self.invoke("run", str(self.source), "--dry-run", "--fact-check", "review")
+        job = next((self.root / "jobs-home/jobs").iterdir())
+        self.assertFalse((job / "fact-check.json").exists())
+        self.answers.extend([{"query": "Earth moon count"}, VERDICT])
+        output = io.StringIO()
+        with (
+            mock.patch("scriptorium.fact_check.search", return_value=[HIT]) as lookup,
+            mock.patch("scriptorium.cli.ConsoleUI") as ui,
+        ):
+            ui.return_value = ConsoleUI(interactive=True, stdin=io.StringIO("y\n"), stdout=output)
+            self.invoke("resume", job.name)
+            self.invoke("resume", job.name)
+        lookup.assert_called_once()
+        self.assertIn(HIT.url, output.getvalue())
+        note = (self.vault / "Test Note.md").read_text()
+        self.assertIn("Earth has one moon.", note)
+        self.assertIn("<!--DRAFT:", note)
+        audit = json.loads((job / "fact-check.json").read_text())
+        self.assertEqual(audit["notes"][0]["outcome"], "accepted")
+        self.assertIn("1 contradicted", (job / "report.md").read_text())
+
+    def test_report_only_keeps_text(self):
+        from test_fact_check import HIT, VERDICT
+
+        self.answers[-1]["body"] = "Earth has two moons."
+        self.answers.extend([{"query": "Earth moon count"}, VERDICT])
+        with mock.patch("scriptorium.fact_check.search", return_value=[HIT]):
+            self.invoke("run", str(self.source), "--fact-check", "report")
+        self.assertIn("Earth has two moons.", (self.vault / "Test Note.md").read_text())
+
+    def test_interrupted_search_resumes_without_reapplying_notes(self):
+        from test_fact_check import HIT, VERDICT
+
+        from scriptorium.errors import StageError
+
+        self.answers[-1]["body"] = "Earth has two moons."
+        self.answers.append({"query": "Earth moon count"})
+        with mock.patch("scriptorium.fact_check.search", side_effect=StageError("no service")):
+            self.invoke("run", str(self.source), "--fact-check", "review", expected=1)
+        note = self.vault / "Test Note.md"
+        original = note.read_bytes()
+        self.answers.extend([{"query": "Earth moon count"}, VERDICT])
+        with mock.patch("scriptorium.fact_check.search", return_value=[HIT]) as lookup:
+            self.invoke("resume", "--yes")
+        lookup.assert_called_once()
+        self.assertEqual(original, note.read_bytes())
+        job = next((self.root / "jobs-home/jobs").iterdir())
+        self.assertEqual(
+            json.loads((job / "state.json").read_text())["stages"]["fact_check"], "done"
+        )

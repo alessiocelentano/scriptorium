@@ -56,6 +56,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _add_pipeline_flags(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--fact-check",
+        choices=("off", "report", "review"),
+        help="Check prose online after writing (requires TAVILY_API_KEY)",
+    )
     parser.add_argument("--moc", help="Explicit MOC path inside notes_root")
     parser.add_argument("--language", help="Spoken language, or 'detect' (default: en)")
     parser.add_argument("--asr-model", help="Local speech-to-text model name or local path")
@@ -167,6 +172,7 @@ def _pipeline_context(args: argparse.Namespace) -> tuple[Config, ConsoleUI, Logg
             file=sys.stderr,
         )
     config = load_config(
+        fact_check=args.fact_check,
         language=args.language,
         asr_model=args.asr_model,
         asr_api_model=args.asr_api_model,
@@ -193,6 +199,7 @@ def _run_options(args: argparse.Namespace) -> RunOptions:
         moc=args.moc,
         dry_run=True if getattr(args, "compare_writing", False) else args.dry_run,
         compare_writing=getattr(args, "compare_writing", None),
+        fact_check=args.fact_check,
         accept_merges=args.accept_merges,
         no_moc=args.no_moc,
         keep_audio=args.keep_audio,

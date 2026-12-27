@@ -23,6 +23,7 @@ OPENAI_URL = "https://api.openai.com/v1"
 ANTHROPIC_URL = "https://api.anthropic.com/v1"
 PROVIDER_KEYS = {OPENAI_URL: "OPENAI_API_KEY", ANTHROPIC_URL: "ANTHROPIC_API_KEY"}
 MODEL_OPTIONS = {
+    "fact_check": ("off", "report", "review"),
     "tidy_notes": ("off", "review"),
     "llm_backend": ("api", "claude", "codex"),
     "note_granularity": ("balanced", "coarse", "fine"),
@@ -198,6 +199,7 @@ def _config_write_path() -> Path:
 class Config:
     notes_root: Path
     artifacts_dir: Path
+    fact_check: str = "off"
     tidy_notes: str = "off"
     llm_backend: str = "api"
     note_granularity: str = "balanced"
@@ -467,6 +469,7 @@ def load_config(*, require_notes_root: bool = True, **overrides: object) -> Conf
     config = Config(
         notes_root=_path(notes_root) or _default_notes_root(),
         artifacts_dir=_path(artifacts_dir) or _default_artifacts_dir(),
+        fact_check=str(data.get("fact_check", "off")),
         tidy_notes=str(data.get("tidy_notes", "off")),
         llm_backend=str(data.get("llm_backend", "api")),
         note_granularity=str(data.get("note_granularity", "balanced")),
