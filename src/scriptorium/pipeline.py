@@ -84,6 +84,7 @@ class RunOptions:
     workspace: str | None = None
     preferences: dict[str, object] | None = None
     full_course: bool | None = None
+    from_catalog: bool | None = None
 
 
 class Pipeline:
@@ -110,6 +111,11 @@ class Pipeline:
 
     def run(self, sources: Sequence[Path], options: RunOptions) -> JobState:
         resolved = [Path(source).expanduser().absolute() for source in sources]
+        if options.from_catalog and options.workspace:
+            saved = Profiles(self.config).root(options.workspace) / "current.json"
+            if not saved.is_file():
+                raise ConfigurationError("No published course catalog to integrate")
+            resolved = [saved]
         if not resolved:
             raise ConfigurationError("at least one source path is required")
         missing = [source for source in resolved if not source.is_file()]
@@ -340,6 +346,12 @@ class Pipeline:
 
     def _course_stage(self, stage: Stage, state: JobState, group: GroupState | None) -> bool:
         workspace = self._workspace(state)
+        if state.options.get("from_catalog") and stage in (
+            Stage.SOURCES,
+            Stage.AUDIO,
+            Stage.TRANSCRIBE,
+        ):
+            return True
         if stage == Stage.PREPARE:
             state.moc = index_path(state.course, workspace.profile)
             state.artifacts["moc"] = state.moc
@@ -1241,6 +1253,8 @@ class Pipeline:
     # -- helpers ------------------------------------------------------------- #
 
     def _source_files(self, state: JobState) -> list[SourceFile]:
+        if state.options.get("from_catalog"):
+            return []
         paths = [Path(str(path)) for path in state.sources]
         if not paths and state.video:
             # Jobs created before multi-source input stored a single video.

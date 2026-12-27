@@ -62,6 +62,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_pipeline_flags(resume)
 
+    convert = subparsers.add_parser(
+        "integrate", help="Recompose a saved course for the knowledge base"
+    )
+    convert.add_argument("workspace")
+    convert.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
+    _add_pipeline_flags(convert)
+
     profile = subparsers.add_parser("profile", help="Show or update course writing settings")
     profile.add_argument("name", nargs="?", default="", help="Omit to edit vault defaults")
     profile.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
@@ -159,7 +166,13 @@ def run_pipeline(args: argparse.Namespace) -> int:
     config, ui, logger = _pipeline_context(args)
     llm_api_key(config)
     pipeline = Pipeline(config, ui, logger)
-    state = pipeline.run(args.sources, _run_options(args))
+    if args.command == "integrate":
+        options = _run_options(args)
+        options.from_catalog = True
+        options.preferences = {**(options.preferences or {}), "purpose": "knowledge"}
+        state = pipeline.run([], options)
+    else:
+        state = pipeline.run(args.sources, _run_options(args))
     _report_finished(config, logger, state)
     return 0
 
