@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from .config import Config, is_first_run, llm_api_key, load_config
+from .course.profile import Profiles, assignments
 from .errors import ConfigurationError, ScriptoriumError, StageError
 from .history import state_status, status_text
 from .log import Logger
@@ -52,6 +53,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_pipeline_flags(resume)
 
+    profile = subparsers.add_parser("profile", help="Show or update course writing settings")
+    profile.add_argument("name", nargs="?", default="", help="Omit to edit vault defaults")
+    profile.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
     return parser
 
 
@@ -107,6 +111,15 @@ def _add_pipeline_flags(parser: argparse.ArgumentParser) -> None:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
+        if args.command == "profile":
+            profiles = Profiles(load_config())
+            profile = (
+                profiles.update(args.name, assignments(args.set))
+                if args.set
+                else profiles.load(args.name)
+            )
+            print(profile.model_dump_json(indent=2))
+            return 0
         if args.command is None:
             return run_tui(args)
         if args.command == "resume":
