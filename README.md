@@ -167,6 +167,28 @@ is inactive during ordinary imports.
 - Relative `attachment_dir` values use the vault as their base. For external folders
   the embed uses the filename. The note reader must be able to resolve that folder.
 
+### Optional Obsidian callouts
+
+Copy [scriptorium.css](src/scriptorium/snippets/scriptorium.css) into the vault's
+`.obsidian/snippets/` folder. In **Settings → Appearance → CSS snippets**, reload
+the list and enable **scriptorium**. Installed packages also include the file under
+`scriptorium/snippets/`. Scriptorium never edits the vault configuration.
+
+Use the following [callouts](https://obsidian.md/help/callouts) in a note to check
+the colors and icons. The proof starts collapsed. Existing built-in callouts
+retain their theme styles. Disabling the snippet leaves the text intact.
+
+```markdown
+> [!definition] Even integer
+> An integer is even if it equals $2k$ for some integer $k$.
+
+> [!theorem] Closure under addition
+> The sum of two even integers is even.
+
+> [!proof]- Show proof
+> Write the integers as $2a$ and $2b$. Their sum is $2(a+b)$.
+```
+
 ## Extending the interface
 
 Every box is a self-contained extension: one module exposing one `Pane` subclass that draws its own rectangle, owns its selection and scroll position, and handles its own keys. The panes live in `src/scriptorium/panes/` and it already contains some built-in ones. After creating a new pane, register it under `[tui_panes]` in `config.toml` and place it in `tui_layout`:

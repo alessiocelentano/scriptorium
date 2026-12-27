@@ -1,0 +1,15 @@
+/* Study callouts. Use the active theme's colors in light and dark mode. */
+.callout[data-callout="definition"] {
+  --callout-color: var(--color-blue-rgb, 48, 116, 196);
+  --callout-icon: lucide-book-open;
+}
+
+.callout[data-callout="theorem"] {
+  --callout-color: var(--color-purple-rgb, 142, 84, 204);
+  --callout-icon: lucide-sigma;
+}
+
+.callout[data-callout="proof"] {
+  --callout-color: var(--color-green-rgb, 36, 145, 105);
+  --callout-icon: lucide-check-circle;
+}
