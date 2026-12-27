@@ -320,6 +320,7 @@ class ComposedNote(Contract):
 
 
 class PlannedNote(Contract):
+    course_content: bool = False
     action: Literal["create", "append", "merge"]
     path: str
     title: str
