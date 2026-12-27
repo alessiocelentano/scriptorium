@@ -291,6 +291,15 @@ def _merged_text(vault: Vault, note: PlannedNote) -> str:
         return vault.replace_section(note.path, note.anchor, _merged_block(note))
     if note.anchor:
         return vault.insert_under_heading(note.path, note.anchor, note.body, tight=False)
+    if note.course_content:
+        original = vault.read(note.path)
+        if note.body.strip() in original:
+            return original
+        cards = vault.find_flashcards_heading(original)
+        if cards:
+            lines = original.splitlines(keepends=True)
+            lines.insert(cards[0], note.body.strip() + "\n\n")
+            return "".join(lines)
     return vault.append_at_end(note.path, "\n" + note.body)
 
 
