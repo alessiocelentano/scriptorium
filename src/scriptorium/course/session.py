@@ -12,6 +12,7 @@ from ..ui import ConsoleUI
 from ..vault import Vault
 from .cards import generate
 from .catalog import Catalog, catalog, fingerprint
+from .comparison import packet
 from .editor import edit
 from .fidelity import verify
 from .outline import Outline, organize
@@ -129,6 +130,15 @@ class Workspace:
                 )
                 baseline.bibliography = urls
                 save(location / "baseline.json", baseline)
+                packet(
+                    location,
+                    baseline,
+                    draft,
+                    snapshot.catalog,
+                    profile,
+                    self.config.llm_model,
+                    self.config.llm_backend,
+                )
                 draft = baseline
             if profile.fidelity == "on":
                 for issue in verify(draft, snapshot.catalog, profile, client, evidence):
